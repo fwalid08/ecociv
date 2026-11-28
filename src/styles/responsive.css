@@ -1,0 +1,149 @@
+@media (max-width: 1560px) {
+  .topbar-stats .hud-chip:nth-child(4) {
+    display: none;
+  }
+  .side-panel {
+    width: 340px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .topbar-stats .hud-chip:nth-child(2),
+  .topbar-stats .hud-chip:nth-child(5) {
+    display: none;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .hud-hint {
+    display: none;
+  }
+  .city-tab-meta {
+    display: none;
+  }
+  .quick-build .quick-btn:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .topbar {
+    gap: 10px;
+    padding: 0 10px;
+  }
+  .brand {
+    padding-right: 10px;
+  }
+  .clock {
+    padding-left: 10px;
+  }
+  .topbar-stats {
+    display: none;
+  }
+  .side-panel {
+    width: 326px;
+  }
+  .inspector {
+    width: 300px;
+  }
+  .menu-shell {
+    grid-template-columns: 1fr;
+    gap: 30px;
+    padding-top: 30px;
+  }
+  .menu-right {
+    justify-self: start;
+    max-width: 520px;
+  }
+}
+
+@media (max-width: 980px) {
+  .menu-right {
+    display: none;
+  }
+  .menu-footer {
+    display: none;
+  }
+  .menu-title {
+    font-size: 34px;
+  }
+  .bottom-center {
+    display: none;
+  }
+  .side-panel {
+    left: 80px;
+    top: 74px;
+    width: calc(100vw - 96px);
+    max-width: 380px;
+    max-height: calc(100vh - 74px - 88px);
+  }
+  .inspector {
+    right: 10px;
+    top: 74px;
+    width: 300px;
+    max-height: 46vh;
+  }
+  .world-map {
+    height: 540px;
+  }
+  .map-city {
+    width: 178px;
+    padding: 9px;
+  }
+  .map-city-name {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar-city-sub {
+    display: none;
+  }
+  .brand-copy {
+    display: none;
+  }
+  .left-rail {
+    width: 52px;
+    top: 72px;
+    bottom: 84px;
+  }
+  .rail-btn {
+    width: 44px;
+  }
+  .rail-label {
+    display: none;
+  }
+  .side-panel {
+    left: 70px;
+    width: calc(100vw - 82px);
+    max-width: none;
+  }
+  .inspector {
+    display: none;
+  }
+  .city-tab-copy {
+    display: none;
+  }
+  .bottombar {
+    height: 58px;
+    gap: 8px;
+  }
+  .bottom-right .btn {
+    display: none;
+  }
+  .world-map {
+    height: 620px;
+  }
+  .map-city {
+    width: 156px;
+  }
+  .map-city-stats div:last-child {
+    display: none;
+  }
+  .map-route-label {
+    display: none;
+  }
+  .modal {
+    max-height: 92vh;
+  }
+}
