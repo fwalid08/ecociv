@@ -10,6 +10,7 @@ import {
 } from '../data/socialConfig';
 import { createCitizen, createCityVehicle, createHousehold } from '../entities/Factory';
 import { clamp, logEvent } from './helpers';
+import { formatIdNumber, submitIdentityPermit } from './permits';
 import {
   educationForAge, isSchoolAge, isUniversityAge, isWorkingAge, lifeStageOf,
 } from './socialRules';
@@ -41,7 +42,7 @@ function pickSchool(city: CityState, university: boolean): string | null {
   return list[0]?.id ?? null;
 }
 
-/** Removes a citizen from the city and every index that references them. */
+/** Removes a citizen from the city and every index that references them while preserving nasab on descendants. */
 export function removeCitizen(world: WorldState, city: CityState, citizen: Citizen): void {
   const idx = city.citizens.findIndex((c) => c.id === citizen.id);
   if (idx < 0) return;
@@ -53,6 +54,10 @@ export function removeCitizen(world: WorldState, city: CityState, citizen: Citiz
     if (other.spouseId === citizen.id) {
       other.spouseId = null;
       if (other.maritalStatus === 'married') other.maritalStatus = 'widowed';
+    }
+    if (other.courtingPartnerId === citizen.id) {
+      other.courtingPartnerId = null;
+      other.courtingDays = 0;
     }
     other.parentIds = other.parentIds.filter((id) => id !== citizen.id);
     other.childrenIds = other.childrenIds.filter((id) => id !== citizen.id);
@@ -71,19 +76,56 @@ export function removeCitizen(world: WorldState, city: CityState, citizen: Citiz
   if (vehicle) {
     vehicle.ownerId = 'city';
     vehicle.homeBuildingId = null;
+    vehicle.driverCitizenId = null;
   }
 }
 
-function mergeHouseholds(world: WorldState, city: CityState, a: Citizen, b: Citizen): void {
-  const ha = world.households[a.householdId];
-  const hb = world.households[b.householdId];
-  if (!ha || !hb) return;
+function formMarriedHousehold(world: WorldState, city: CityState, a: Citizen, b: Citizen, day: number): void {
+  const husband = a.sex === 'male' ? a : b;
+  const wife = a.sex === 'male' ? b : a;
+  const ha = world.households[husband.householdId];
+  const hb = world.households[wife.householdId];
+
+  // If husband or wife lives with parents or in a large shared household, start a new nuclear household so they buy a house!
+  const haSharedWithParents = ha && (husband.parentIds.some((pid) => ha.memberIds.includes(pid)) || ha.memberIds.length > 2);
+  const hbSharedWithParents = hb && (wife.parentIds.some((pid) => hb.memberIds.includes(pid)) || hb.memberIds.length > 2);
+
+  if (haSharedWithParents || hbSharedWithParents || !ha || !hb) {
+    const newHH = createHousehold(city.id, husband.familyName, day);
+    const giftA = Math.min(ha?.savings ?? 0, (ha?.savings ?? 0) * 0.45) + husband.money * 0.4;
+    const giftB = Math.min(hb?.savings ?? 0, (hb?.savings ?? 0) * 0.45) + wife.money * 0.4;
+    if (ha) {
+      ha.savings = Math.max(0, ha.savings - Math.min(ha.savings, ha.savings * 0.45));
+      ha.memberIds = ha.memberIds.filter((id) => id !== husband.id && id !== wife.id);
+    }
+    if (hb) {
+      hb.savings = Math.max(0, hb.savings - Math.min(hb.savings, hb.savings * 0.45));
+      hb.memberIds = hb.memberIds.filter((id) => id !== husband.id && id !== wife.id);
+    }
+    husband.money *= 0.6;
+    wife.money *= 0.6;
+    newHH.savings = Math.max(800, giftA + giftB);
+    newHH.memberIds = [husband.id, wife.id];
+    // Temporarily share a vacant room or wait to buy/rent
+    newHH.homeId = null;
+    newHH.ownsHome = false;
+    world.households[newHH.id] = newHH;
+    husband.householdId = newHH.id;
+    wife.householdId = newHH.id;
+    husband.homeId = null;
+    wife.homeId = null;
+    husband.homeTenure = 'none';
+    wife.homeTenure = 'none';
+    return;
+  }
+
   let keeper = ha;
   let absorbed = hb;
   if (!ha.homeId && hb.homeId) {
     keeper = hb;
     absorbed = ha;
   }
+  keeper.savings += absorbed.savings;
   for (const id of absorbed.memberIds) {
     const member = city.citizens.find((c) => c.id === id);
     if (!member) continue;
@@ -111,6 +153,7 @@ function marriageCandidate(city: CityState, citizen: Citizen): Citizen | null {
     if (other.sex === citizen.sex) return false;
     if (other.age < MARRIAGE_MIN_AGE || other.age > MARRIAGE_MAX_AGE) return false;
     if (other.maritalStatus !== 'single' || other.student) return false;
+    if (other.courtingPartnerId && other.courtingPartnerId !== citizen.id) return false;
     if (other.householdId === citizen.householdId) return false;
     if (other.parentIds.some((id) => citizen.parentIds.includes(id))) return false;
     return true;
@@ -128,6 +171,12 @@ function updateEducation(world: WorldState, city: CityState, citizen: Citizen): 
     citizen.schoolId = null;
     citizen.jobId = null;
     citizen.wage = 0;
+    return;
+  }
+  if (citizen.isPlayerCharacter) {
+    // Player character handles career directly
+    citizen.student = false;
+    citizen.schoolId = null;
     return;
   }
   if (isSchoolAge(citizen.age)) {
@@ -178,6 +227,7 @@ function raiseComplaints(world: WorldState, city: CityState, day: number): void 
   let made = 0;
   for (const citizen of city.citizens) {
     if (made >= MAX_COMPLAINTS_PER_DAY) break;
+    if (citizen.isPlayerCharacter) continue;
     if (day - citizen.lastComplaintDay < COMPLAINT_COOLDOWN_DAYS) continue;
     if (citizen.age < 18) continue;
     if (citizen.homeId === null || citizen.housingSatisfaction < 0.34) {
@@ -206,8 +256,13 @@ function raiseComplaints(world: WorldState, city: CityState, day: number): void 
       continue;
     }
     if (citizen.happiness < 30) {
-      makeComplaint(world, city, citizen, 'safety', 'Lingkungan saya terasa tidak aman dan tidak nyaman.', day);
-      made++;
+      const hasSafety = Object.values(city.buildings).some(
+        (b) => (b.type === 'police' || b.type === 'military' || b.type === 'fire_station') && b.progress >= 1,
+      );
+      if (!hasSafety) {
+        makeComplaint(world, city, citizen, 'safety', 'Lingkungan saya terasa tidak aman dan minim layanan darurat.', day);
+        made++;
+      }
     }
   }
 }
@@ -233,12 +288,26 @@ function sellHome(world: WorldState, city: CityState, household: Household, buil
   if (household.savings < price) return;
   household.savings -= price;
   if (b.ownerId === 'city') city.budget += price;
-  else {
+  else if (b.ownerId === 'player-personal') {
+    world.player.cash += price;
+    world.player.xp += price / 2000;
+    world.player.level = Math.max(1, 1 + Math.floor(world.player.xp / 10));
+    if (world.player.citizenId) {
+      for (const ct of Object.values(world.cities)) {
+        const pc = ct.citizens.find((x) => x.id === world.player.citizenId);
+        if (pc) { pc.money = world.player.cash; break; }
+      }
+    }
+  } else {
     const seller = world.companies[b.ownerId];
     if (seller) {
       seller.cash += price;
       seller.revenueToday += price;
       seller.revenueTotal += price;
+      if (seller.isPlayer) {
+        world.player.xp += price / 2000;
+        world.player.level = Math.max(1, 1 + Math.floor(world.player.xp / 10));
+      }
     }
   }
   b.householdId = household.id;
@@ -251,8 +320,13 @@ function sellHome(world: WorldState, city: CityState, household: Household, buil
     member.homeTenure = 'own';
     member.housingSatisfaction = clamp(member.housingSatisfaction + 0.28, 0, 1);
   }
+  // Update any household vehicles' home parking spot
+  for (const vid of household.vehicleIds) {
+    const v = world.vehicles.find((veh) => veh.id === vid);
+    if (v) v.homeBuildingId = buildingId;
+  }
   city.housingListings = city.housingListings.filter((l) => l.buildingId !== buildingId);
-  logEvent(world, `Keluarga ${household.familyName} membeli rumah di ${city.name}.`, 'good');
+  logEvent(world, `Keluarga ${household.familyName} membeli rumah ${b.name} di ${city.name}.`, 'good');
 }
 
 function rentHome(world: WorldState, city: CityState, household: Household, buildingId: string): void {
@@ -268,20 +342,24 @@ function rentHome(world: WorldState, city: CityState, household: Household, buil
     member.homeTenure = 'rent';
     member.housingSatisfaction = Math.max(member.housingSatisfaction, 0.5);
   }
+  for (const vid of household.vehicleIds) {
+    const v = world.vehicles.find((veh) => veh.id === vid);
+    if (v) v.homeBuildingId = buildingId;
+  }
   city.housingListings = city.housingListings.filter((l) => l.buildingId !== buildingId);
 }
 
 function buyHomes(world: WorldState, city: CityState): void {
   for (const household of Object.values(world.households)) {
     if (household.cityId !== city.id) continue;
-    if (household.homeId) continue;
+    if (household.homeId && household.ownsHome) continue;
     const listing = city.housingListings.find((l) => !l.reservedBy);
     const buildingId = listing?.buildingId ?? vacantHouse(city);
     if (!buildingId) continue;
     const price = listing?.price ?? housePrice(city, buildingId);
     if (household.savings >= price) {
       sellHome(world, city, household, buildingId, price);
-    } else if (household.savings > 1500) {
+    } else if (!household.homeId && household.savings > 1200) {
       rentHome(world, city, household, buildingId);
     }
   }
@@ -305,32 +383,57 @@ function buyVehicles(world: WorldState, city: CityState): void {
       `Mobil ${driver.name}`,
       CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
       CAR_PRICE,
+      driver.id,
     );
     world.vehicles.push(car);
     household.vehicleIds.push(car.id);
     household.savings -= CAR_PRICE;
     driver.vehicleId = car.id;
     driver.commuteMode = 'car';
-    logEvent(world, `Keluarga ${household.familyName} membeli mobil untuk ${driver.name}.`, 'good');
+    logEvent(world, `Keluarga ${household.familyName} membeli mobil pribadi untuk ${driver.name}.`, 'good');
   }
 }
 
 function runMarriages(world: WorldState, city: CityState, day: number): void {
   let count = 0;
+  // Step 1: advance existing courtships and convert to marriage
+  for (const citizen of city.citizens) {
+    if (!citizen.courtingPartnerId) continue;
+    const partner = city.citizens.find((c) => c.id === citizen.courtingPartnerId);
+    if (!partner || partner.maritalStatus !== 'single') {
+      citizen.courtingPartnerId = null;
+      citizen.courtingDays = 0;
+      continue;
+    }
+    citizen.courtingDays = (citizen.courtingDays ?? 0) + 1;
+    if (count < MAX_MARRIAGES_PER_DAY && citizen.courtingDays >= 1 && Math.random() < 0.65) {
+      citizen.maritalStatus = 'married';
+      partner.maritalStatus = 'married';
+      citizen.spouseId = partner.id;
+      partner.spouseId = citizen.id;
+      citizen.courtingPartnerId = null;
+      partner.courtingPartnerId = null;
+      citizen.courtingDays = 0;
+      partner.courtingDays = 0;
+      formMarriedHousehold(world, city, citizen, partner, day);
+      city.marriagesToday += 1;
+      count += 1;
+      logEvent(world, `${citizen.name} dan ${partner.name} menikah & membentuk keluarga baru di ${city.name}.`, 'good');
+    }
+  }
+
+  // Step 2: initiate new courtships (interaction between male and female)
   for (const citizen of city.citizens) {
     if (count >= MAX_MARRIAGES_PER_DAY) break;
-    if (citizen.maritalStatus !== 'single') continue;
-    if (Math.random() > MARRIAGE_CHANCE_PER_DAY) continue;
+    if (citizen.maritalStatus !== 'single' || citizen.courtingPartnerId) continue;
+    if (Math.random() > MARRIAGE_CHANCE_PER_DAY * 1.4) continue;
     const partner = marriageCandidate(city, citizen);
     if (!partner) continue;
-    citizen.maritalStatus = 'married';
-    partner.maritalStatus = 'married';
-    citizen.spouseId = partner.id;
-    partner.spouseId = citizen.id;
-    mergeHouseholds(world, city, citizen, partner);
-    city.marriagesToday += 1;
-    count += 1;
-    logEvent(world, `${citizen.name} dan ${partner.name} menikah di ${city.name}.`, 'good');
+    citizen.courtingPartnerId = partner.id;
+    partner.courtingPartnerId = citizen.id;
+    citizen.courtingDays = 0;
+    partner.courtingDays = 0;
+    logEvent(world, `${citizen.name} dan ${partner.name} mulai berkenalan di ${city.name}.`, 'info');
   }
 }
 
@@ -351,10 +454,15 @@ function runBirths(world: WorldState, city: CityState, day: number): void {
     mother.pregnancyDueDay = null;
     const father = city.citizens.find((c) => c.id === mother.spouseId) ?? null;
     const household = world.households[mother.householdId];
+    const sex = Math.random() > 0.5 ? 'female' : 'male';
+    const fatherName = father?.name ?? `Tetua ${mother.familyName}`;
     const baby = createCitizen(city.id, Math.random, day, {
-      sex: Math.random() > 0.5 ? 'female' : 'male',
+      sex,
       age: 0,
       familyName: father?.familyName ?? mother.familyName,
+      fatherName,
+      motherName: mother.name,
+      nasab: `${sex === 'male' ? 'bin' : 'binti'} ${fatherName}`,
       householdId: mother.householdId,
       homeId: mother.homeId,
       parentIds: [mother.id, ...(father ? [father.id] : [])],
@@ -364,23 +472,26 @@ function runBirths(world: WorldState, city: CityState, day: number): void {
     baby.money = 0;
     baby.wage = 0;
     baby.student = false;
+    baby.homeTenure = mother.homeTenure;
     city.citizens.push(baby);
     mother.childrenIds.push(baby.id);
     if (father) father.childrenIds.push(baby.id);
     if (household) household.memberIds.push(baby.id);
     city.birthsToday += 1;
     count += 1;
-    logEvent(world, `${baby.name} lahir dari keluarga ${mother.familyName} di ${city.name}.`, 'good');
+    logEvent(world, `${baby.name} (${baby.nasab}) lahir di keluarga ${mother.familyName}, ${city.name}.`, 'good');
   }
 }
 
 function runDeaths(world: WorldState, city: CityState): void {
-  const dead = city.citizens.filter((c) => c.age >= c.lifespan);
+  const hasHospital = Object.values(city.buildings).some((b) => b.type === 'hospital' && b.progress >= 1);
+  const bonusYears = hasHospital ? 6 : 0;
+  const dead = city.citizens.filter((c) => !c.isPlayerCharacter && c.age >= c.lifespan + bonusYears);
   for (const citizen of dead) {
     removeCitizen(world, city, citizen);
     city.deathsToday += 1;
     city.graveyard += 1;
-    logEvent(world, `${citizen.name} meninggal dunia pada usia ${Math.round(citizen.age)} tahun.`, 'bad');
+    logEvent(world, `${citizen.name} (${citizen.nasab}) meninggal dunia pada usia ${Math.floor(citizen.age)} tahun.`, 'bad');
   }
 }
 
@@ -390,7 +501,7 @@ function saveHouseholdIncome(world: WorldState, city: CityState): void {
     let income = 0;
     for (const id of household.memberIds) {
       const member = city.citizens.find((c) => c.id === id);
-      if (!member || member.money <= 0) continue;
+      if (!member || member.money <= 0 || member.isPlayerCharacter) continue;
       const save = member.money * HOUSEHOLD_SAVINGS_RATE;
       member.money -= save;
       income += save;
@@ -412,6 +523,14 @@ export function runDailySocial(world: WorldState, city: CityState): void {
   for (const citizen of city.citizens) {
     citizen.age += 1 / AGE_DAYS_PER_YEAR;
     updateEducation(world, city, citizen);
+    if (!citizen.isPlayerCharacter && citizen.age >= 17 && !citizen.idVerified) {
+      if (city.policies?.identityPolicy === 'auto') {
+        citizen.idVerified = true;
+        citizen.idNumber = citizen.idNumber ?? formatIdNumber(city.id, citizen.id);
+      } else if (city.policies?.identityPolicy === 'review') {
+        submitIdentityPermit(world, city, citizen);
+      }
+    }
   }
 
   saveHouseholdIncome(world, city);
@@ -449,8 +568,12 @@ function buildingName(city: CityState, id: string | null, fallback: string): str
   return city.buildings[id]?.name ?? fallback;
 }
 
-function activityBuilding(city: CityState, citizen: Citizen, kind: 'market' | 'park' | 'government' | 'coffee'): string | null {
-  const list = Object.values(city.buildings).filter((b) => b.type === kind && b.progress >= 1);
+function activityBuilding(
+  city: CityState,
+  citizen: Citizen,
+  kinds: Array<'market' | 'shop' | 'park' | 'government' | 'coffee' | 'fishery'>,
+): string | null {
+  const list = Object.values(city.buildings).filter((b) => kinds.includes(b.type as never) && b.progress >= 1);
   if (!list.length) return null;
   if (!citizen.homeId) return list[0].id;
   const home = city.buildings[citizen.homeId];
@@ -461,9 +584,53 @@ function activityBuilding(city: CityState, citizen: Citizen, kind: 'market' | 'p
 
 function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
   const hour = hourOf(world);
+  const day = gameDay(world);
+  const isHoliday = day % 6 === 0;
   const homeId = citizen.homeId;
   const homePlan: Plan = { activity: 'home', purpose: 'home', destinationId: homeId, reason: 'Beristirahat di rumah' };
   if (citizen.age < 3) return homePlan;
+
+  // Young children (3-5) play at home or nearby park
+  if (citizen.age < 6) {
+    if (hour >= 15.5 && hour < 17.6) {
+      const park = activityBuilding(city, citizen, ['park']);
+      if (park) {
+        return { activity: 'playing', purpose: 'play', destinationId: park, reason: `Bermain di ${buildingName(city, park, 'taman')}` };
+      }
+    }
+    return homePlan;
+  }
+
+  // Citizens with an open complaint visit Government Office during office hours
+  const hasOpenComplaint = city.complaints.some((c) => c.citizenId === citizen.id && c.status === 'open');
+  if (hasOpenComplaint && citizen.age >= 18 && hour >= 8.2 && hour < 11.2) {
+    const gov = activityBuilding(city, citizen, ['government']);
+    if (gov) {
+      if (hour < 9.0) {
+        return { activity: 'travelling', purpose: 'report', destinationId: gov, reason: 'Berangkat melapor ke Kantor Pemerintah' };
+      }
+      return { activity: 'reporting', purpose: 'report', destinationId: gov, reason: `Melapor ke ${buildingName(city, gov, 'Kantor Pemerintah')}` };
+    }
+  }
+
+  // Holiday / weekend vacation to park, waterfront fishery, or cafe
+  if (isHoliday && hour >= 10 && hour < 16.5 && citizen.age >= 6) {
+    const dest = activityBuilding(city, citizen, ['park', 'fishery', 'coffee']);
+    if (dest) {
+      if (hour < 10.8) {
+        return { activity: 'travelling', purpose: 'vacation', destinationId: dest, reason: `Berangkat liburan ke ${buildingName(city, dest, 'taman kota')}` };
+      }
+      return { activity: 'vacation', purpose: 'vacation', destinationId: dest, reason: `Liburan di ${buildingName(city, dest, 'taman kota')}` };
+    }
+  }
+
+  // Courting singles meet up at cafe/park in the evening
+  if (citizen.courtingPartnerId && hour >= 18.0 && hour < 20.5) {
+    const spot = activityBuilding(city, citizen, ['coffee', 'park']);
+    if (spot) {
+      return { activity: 'leisure', purpose: 'leisure', destinationId: spot, reason: `Bertemu pasangan di ${buildingName(city, spot, 'taman')}` };
+    }
+  }
 
   if (citizen.student && citizen.schoolId) {
     const school = city.buildings[citizen.schoolId];
@@ -480,11 +647,15 @@ function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
     }
     if (hour >= 7.4 && hour < 12.6) return schoolPlan;
     if (hour >= 12.6 && hour < 13.6) {
-      return { activity: 'travelling', purpose: 'home', destinationId: homeId, reason: 'Pulang dari sekolah' };
+      return { activity: 'travelling', purpose: 'home', destinationId: homeId, reason: `Pulang dari ${label}` };
     }
-    if (hour >= 15.8 && hour < 17.8 && citizen.age < 18) {
-      const park = activityBuilding(city, citizen, 'park');
-      if (park) return { activity: 'playing', purpose: 'play', destinationId: park, reason: `Bermain di ${buildingName(city, park, 'taman')}` };
+    if (hour >= 15.8 && hour < 17.8) {
+      const spot = activityBuilding(city, citizen, citizen.age < 18 ? ['park'] : ['coffee', 'park']);
+      if (spot) {
+        return citizen.age < 18
+          ? { activity: 'playing', purpose: 'play', destinationId: spot, reason: `Bermain di ${buildingName(city, spot, 'taman')}` }
+          : { activity: 'leisure', purpose: 'leisure', destinationId: spot, reason: `Bersantai di ${buildingName(city, spot, 'kedai kopi')}` };
+      }
     }
     return homePlan;
   }
@@ -498,16 +669,18 @@ function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
     }
     if (hour >= 7.5 && hour < 16.4) return workPlan;
     if (hour >= 16.4 && hour < 17.4) {
-      return { activity: 'travelling', purpose: 'home', destinationId: homeId, reason: 'Pulang kerja' };
+      return { activity: 'travelling', purpose: 'home', destinationId: homeId, reason: 'Pulang kerja ke rumah' };
     }
     if (hour >= 17.4 && hour < 20) {
-      const shop = activityBuilding(city, citizen, citizen.money > 20 ? 'market' : 'park');
+      const shop = activityBuilding(city, citizen, citizen.money > 20 ? ['market', 'shop'] : ['park', 'coffee']);
       if (shop) {
+        const bType = city.buildings[shop]?.type;
+        const isShopping = bType === 'market' || bType === 'shop';
         return {
-          activity: citizen.money > 20 ? 'shopping' : 'leisure',
-          purpose: citizen.money > 20 ? 'shopping' : 'leisure',
+          activity: isShopping ? 'shopping' : 'leisure',
+          purpose: isShopping ? 'shopping' : 'leisure',
           destinationId: shop,
-          reason: `${citizen.money > 20 ? 'Berbelanja' : 'Bersantai'} di ${buildingName(city, shop, 'pusat kota')}`,
+          reason: `${isShopping ? 'Berbelanja' : 'Bersantai'} di ${buildingName(city, shop, 'pusat kota')}`,
         };
       }
     }
@@ -515,16 +688,11 @@ function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
   }
 
   if (isWorkingAge(citizen.age)) {
-    const openComplaint = city.complaints.some((c) => c.citizenId === citizen.id && c.status === 'open');
-    if (openComplaint && hour >= 8.5 && hour < 10.5) {
-      const gov = activityBuilding(city, citizen, 'government');
-      return { activity: 'reporting', purpose: 'report', destinationId: gov, reason: 'Melapor ke kantor pemerintah' };
-    }
     if (hour >= 16 && hour < 19 && citizen.money > 20) {
-      const shop = activityBuilding(city, citizen, 'market');
-      if (shop) return { activity: 'shopping', purpose: 'shopping', destinationId: shop, reason: `Mencari kerja sambil berbelanja di ${buildingName(city, shop, 'pasar')}` };
+      const shop = activityBuilding(city, citizen, ['market', 'shop']);
+      if (shop) return { activity: 'shopping', purpose: 'shopping', destinationId: shop, reason: `Berbelanja di ${buildingName(city, shop, 'pasar')}` };
     }
-    const park = activityBuilding(city, citizen, 'park');
+    const park = activityBuilding(city, citizen, ['park', 'coffee']);
     if (park && hour >= 10 && hour < 15) {
       return { activity: 'leisure', purpose: 'leisure', destinationId: park, reason: `Bersantai di ${buildingName(city, park, 'taman')}` };
     }
@@ -532,9 +700,9 @@ function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
   }
 
   if (citizen.retired) {
-    const park = activityBuilding(city, citizen, 'park');
+    const park = activityBuilding(city, citizen, ['park', 'coffee']);
     if (park && ((hour >= 8 && hour < 10) || (hour >= 16 && hour < 18))) {
-      return { activity: 'leisure', purpose: 'leisure', destinationId: park, reason: `Jalan pagi di ${buildingName(city, park, 'taman')}` };
+      return { activity: 'leisure', purpose: 'leisure', destinationId: park, reason: `Jalan santai di ${buildingName(city, park, 'taman')}` };
     }
     return homePlan;
   }
@@ -542,11 +710,15 @@ function planFor(world: WorldState, city: CityState, citizen: Citizen): Plan {
   return homePlan;
 }
 
-function commuteFor(city: CityState, citizen: Citizen, destinationId: string | null): CommuteMode {
+function commuteFor(city: CityState, citizen: Citizen, destinationId: string | null, purpose: TravelPurpose): CommuteMode {
   if (citizen.vehicleId && citizen.age >= 18 && !citizen.student) return 'car';
   const home = citizen.homeId ? city.buildings[citizen.homeId] : null;
   const dest = destinationId ? city.buildings[destinationId] : null;
-  if (home && dest && distanceInCells(home, dest) > LONG_COMMUTE_CELLS) return 'bus';
+  if (home && dest && distanceInCells(home, dest) > LONG_COMMUTE_CELLS) {
+    if (purpose === 'school' || purpose === 'college' || purpose === 'work' || purpose === 'report' || purpose === 'home') {
+      return 'bus';
+    }
+  }
   return 'walk';
 }
 
@@ -559,7 +731,7 @@ function travelHours(mode: CommuteMode, distance: number): number {
 function applyPlan(world: WorldState, city: CityState, citizen: Citizen, plan: Plan): void {
   if (plan.activity === 'travelling') {
     if (citizen.activity === 'travelling' && citizen.destinationId === plan.destinationId && citizen.purpose === plan.purpose) return;
-    const mode = commuteFor(city, citizen, plan.destinationId);
+    const mode = commuteFor(city, citizen, plan.destinationId, plan.purpose);
     const home = citizen.homeId ? city.buildings[citizen.homeId] : null;
     const dest = plan.destinationId ? city.buildings[plan.destinationId] : null;
     citizen.activity = 'travelling';
@@ -570,6 +742,7 @@ function applyPlan(world: WorldState, city: CityState, citizen: Citizen, plan: P
     citizen.travelUntil = world.time + travelHours(mode, distanceInCells(home, dest));
     return;
   }
+  const mode = citizen.vehicleId && plan.destinationId && plan.destinationId !== citizen.homeId ? 'car' : citizen.commuteMode;
   if (citizen.activity === plan.activity && citizen.destinationId === plan.destinationId) {
     citizen.purpose = plan.purpose;
     citizen.travelReason = plan.reason;
@@ -578,17 +751,63 @@ function applyPlan(world: WorldState, city: CityState, citizen: Citizen, plan: P
   citizen.activity = plan.activity;
   citizen.purpose = plan.purpose;
   citizen.destinationId = plan.destinationId;
-  citizen.commuteMode = 'walk';
+  citizen.commuteMode = plan.activity === 'home' ? (citizen.vehicleId ? 'car' : 'walk') : mode;
   citizen.travelReason = plan.reason;
   citizen.travelUntil = 0;
 }
 
-/** Runs every simulation tick so every pedestrian has an intent and a destination. */
+function syncCityVehicles(world: WorldState, city: CityState): void {
+  const byId = new Map(city.citizens.map((c) => [c.id, c]));
+  const busRiders = city.citizens
+    .filter((c) => c.activity === 'travelling' && c.commuteMode === 'bus')
+    .map((c) => c.id);
+  const buses = world.vehicles.filter((v) => v.cityId === city.id && v.kind === 'bus');
+
+  buses.forEach((bus, idx) => {
+    const passengers = busRiders.filter((_, rIdx) => rIdx % Math.max(1, buses.length) === idx);
+    bus.passengerIds = passengers;
+    bus.purpose = 'transit';
+    bus.statusLabel = passengers.length > 0
+      ? `Mengangkut ${passengers.length} penumpang (Sekolah & Kerja)`
+      : 'Rute reguler sekolah & kawasan kerja';
+  });
+
+  for (const v of world.vehicles) {
+    if (v.cityId !== city.id || v.kind !== 'car') continue;
+    let driver = v.driverCitizenId ? byId.get(v.driverCitizenId) : undefined;
+    if (!driver) {
+      driver = city.citizens.find((c) => c.vehicleId === v.id);
+      v.driverCitizenId = driver?.id ?? null;
+    }
+    if (!driver) {
+      v.purpose = 'parked';
+      v.statusLabel = 'Terparkir';
+      continue;
+    }
+    if (driver.activity === 'home' || !driver.destinationId || driver.destinationId === v.homeBuildingId) {
+      v.purpose = 'parked';
+      v.destinationBuildingId = v.homeBuildingId;
+      v.statusLabel = `Terparkir di rumah (${buildingName(city, v.homeBuildingId, 'hunian')})`;
+    } else if (driver.activity === 'travelling') {
+      v.purpose = driver.purpose;
+      v.destinationBuildingId = driver.destinationId;
+      v.statusLabel = `${driver.name}: ${driver.travelReason}`;
+      v.trips += 0.002;
+    } else {
+      v.purpose = driver.purpose;
+      v.destinationBuildingId = driver.destinationId;
+      v.statusLabel = `Parkir di ${buildingName(city, driver.destinationId, 'tujuan')} (${driver.travelReason})`;
+    }
+  }
+}
+
+/** Runs every simulation tick so every pedestrian and vehicle has an intent and destination. */
 export function updateCitizenActivities(world: WorldState, city: CityState, _dt: number): void {
   for (const citizen of city.citizens) {
     const plan = planFor(world, city, citizen);
     applyPlan(world, city, citizen, plan);
   }
+  syncCityVehicles(world, city);
 }
 
 export function householdMembers(city: CityState, household: Household): Citizen[] {

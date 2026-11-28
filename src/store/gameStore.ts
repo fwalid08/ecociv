@@ -1,12 +1,16 @@
 import { create } from 'zustand';
-import type { BuildingType, CityId, Company, ProductId } from '../game/types';
+import type { BuildingType, CityId, CityPolicies, Company, ComplaintKind, ProductId } from '../game/types';
+import type { NewGameOptions } from '../game/data/initialWorld';
 import type { GameSnapshot } from '../game/snapshot';
 import { runtime } from '../game/runtime';
 import { SaveService, type SaveMeta, type SaveSlot } from '../services/SaveService';
 import {
-  applyFoodSubsidy, applyInfrastructure, buildBuilding, changeTax, createPlayerCompany,
-  createPlayerShipment, injectCapital, repayPlayerLoan, setActiveCompany, setCompanyPricing,
-  setCompanyProduction, takePlayerLoan, withdrawDividend,
+  acceptPublicTender, accommodateComplaintAction, applyFoodSubsidy, applyForJob,
+  applyInfrastructure, buildBuilding, buyPersonalCar, buyPersonalHome, changeTax, createPlayerCompany,
+  createPlayerShipment, decidePermitAction, filePlayerComplaint, fundHousing, injectCapital,
+  openHousingTenderAction, quitJob, repayPlayerLoan, respondToComplaints, sellPersonalProperty,
+  setActiveCompany, setCompanyPricing, setCompanyProduction, takePlayerLoan,
+  toggleRestrictedZoneAction, updateCityPolicyAction, withdrawDividend,
 } from '../game/actions';
 
 export type PanelId =
@@ -52,7 +56,7 @@ interface GameStore {
   refreshSaves: () => void;
   flashCity: (name: string) => void;
 
-  newGame: (playerName: string, companyName: string) => void;
+  newGame: (playerName: string, companyName: string, opts?: NewGameOptions) => void;
   continueGame: () => void;
   loadSlot: (slot: SaveSlot) => void;
   saveSlot: (slot: SaveSlot) => void;
@@ -72,12 +76,27 @@ interface GameStore {
   withdraw: (id: string) => void;
   inject: (id: string, amount: number) => void;
 
+  applyJob: (buildingId: string) => void;
+  leaveJob: () => void;
+  claimTender: (contractId: string) => void;
+  submitComplaint: (kind: ComplaintKind, text: string) => void;
+  buyHome: (listingId: string) => void;
+  buyCar: () => void;
+  sellProperty: (buildingId: string) => void;
+
   ship: (from: CityId, to: CityId, product: ProductId, qty: number) => void;
   borrow: (amount: number) => void;
   repay: (loanId: string) => void;
   tax: (kind: 'residential' | 'business', value: number) => void;
   subsidize: () => void;
   infrastructure: () => void;
+  handleComplaint: (complaintId: string) => void;
+  handleAllComplaints: () => void;
+  openSocialHousingTender: () => void;
+  createHousingTenderFor: (householdId: string) => void;
+  updatePolicy: (patch: Partial<CityPolicies>) => void;
+  toggleRestrictedZone: (zoneId: string) => void;
+  decidePermit: (permitId: string, decision: 'approve' | 'reject') => void;
 
   setShadows: (v: boolean) => void;
   setQuality: (q: 'high' | 'medium' | 'low') => void;
@@ -109,11 +128,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   setScreen: (s) => set({ screen: s }),
   setMenuScreen: (s) => set({ menuScreen: s }),
-  setPanel: (p) => set({ panel: p }),
+  setPanel: (p) => {
+    if (p === 'government' && get().snap?.player.mode !== 'government') return;
+    set({ panel: p });
+  },
   select: (sel) => {
     set({ selected: sel });
     runtime.setSelected(sel?.kind ?? null, sel?.id ?? null);
-    if (sel) runtime.focusOn(sel.kind === 'building' || sel.kind === 'citizen' ? sel.kind : null, sel.id);
+    if (sel) {
+      const k = sel.kind === 'building' || sel.kind === 'citizen' || sel.kind === 'vehicle' ? sel.kind : null;
+      runtime.focusOn(k, sel.id);
+    }
   },
   setBuildType: (t) => {
     set({ buildType: t, selected: null, panel: t ? 'construction' : get().panel });
@@ -136,10 +161,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
     toastTimer = setTimeout(() => set({ toast: null }), 3600);
   },
 
-  newGame: (playerName, companyName) => {
-    runtime.startNewGame(playerName || 'Pemain', companyName || 'Nordwind Holdings');
+  newGame: (playerName, companyName, opts) => {
+    runtime.startNewGame(playerName || 'Pemain', companyName || 'Nordwind Holdings', opts);
     set({ screen: 'game', panel: 'overview', selected: null, buildType: null, showMap: false });
-    get().showToast('Dunia baru dimulai. Selamat datang di lembah ECOCIV.', 'good');
+    const msg =
+      opts?.mode === 'government'
+        ? 'Anda menjabat sebagai Wali Kota. Kelola pajak, layanan, dan keluhan warga.'
+        : opts?.tier === 'zero'
+          ? 'Mulai dari nol! Lamar pekerjaan dulu di kota lalu dirikan perusahaan.'
+          : 'Dunia baru dimulai. Selamat datang di lembah ECOCIV.';
+    get().showToast(msg, 'good');
     get().refreshSaves();
   },
 
@@ -265,6 +296,62 @@ export const useGameStore = create<GameStore>((set, get) => ({
     runtime.pushSnapshot();
   },
 
+  applyJob: (buildingId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = applyForJob(world, buildingId);
+    get().showToast(res.ok ? res.message ?? 'Diterima bekerja' : res.error ?? 'Gagal melamar', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  leaveJob: () => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = quitJob(world);
+    get().showToast(res.ok ? res.message ?? 'Berhenti kerja' : res.error ?? 'Gagal', res.ok ? 'info' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  claimTender: (contractId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = acceptPublicTender(world, contractId);
+    get().showToast(res.ok ? res.message ?? 'Tender diambil' : res.error ?? 'Gagal mengambil tender', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  submitComplaint: (kind, text) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = filePlayerComplaint(world, kind, text);
+    get().showToast(res.ok ? res.message ?? 'Laporan terkirim' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  buyHome: (listingId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = buyPersonalHome(world, listingId);
+    get().showToast(res.ok ? res.message ?? 'Properti dibeli' : res.error ?? 'Gagal membeli rumah', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  buyCar: () => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = buyPersonalCar(world);
+    get().showToast(res.ok ? res.message ?? 'Mobil dibeli' : res.error ?? 'Gagal membeli mobil', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  sellProperty: (buildingId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = sellPersonalProperty(world, buildingId);
+    get().showToast(res.ok ? res.message ?? 'Properti ditawarkan' : res.error ?? 'Gagal menawarkan properti', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
   ship: (from, to, product, qty) => {
     const world = runtime.world;
     if (!world) return;
@@ -309,6 +396,65 @@ export const useGameStore = create<GameStore>((set, get) => ({
     if (!world) return;
     const res = applyInfrastructure(world);
     get().showToast(res.ok ? res.message ?? 'Perbaikan selesai' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  handleComplaint: (complaintId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = accommodateComplaintAction(world, complaintId);
+    get().showToast(res.ok ? res.message ?? 'Keluhan ditangani' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  handleAllComplaints: () => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = respondToComplaints(world);
+    get().showToast(res.ok ? res.message ?? 'Keluhan ditangani' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  openSocialHousingTender: () => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = fundHousing(world);
+    get().showToast(res.ok ? res.message ?? 'Tender rumah dibuka' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  createHousingTenderFor: (householdId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = openHousingTenderAction(world, householdId);
+    get().showToast(res.ok ? res.message ?? 'Tender rumah dibuka' : res.error ?? 'Gagal', res.ok ? 'good' : 'bad');
+    runtime.pushSnapshot();
+  },
+
+  updatePolicy: (patch) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = updateCityPolicyAction(world, patch);
+    get().showToast(res.message ?? 'Kebijakan kota diperbarui', 'info');
+    runtime.pushSnapshot();
+  },
+
+  toggleRestrictedZone: (zoneId) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = toggleRestrictedZoneAction(world, zoneId);
+    get().showToast(res.message ?? 'Zonasi wilayah diperbarui', 'info');
+    runtime.pushSnapshot();
+  },
+
+  decidePermit: (permitId, decision) => {
+    const world = runtime.world;
+    if (!world) return;
+    const res = decidePermitAction(world, permitId, decision);
+    get().showToast(
+      res.ok ? res.message ?? (decision === 'approve' ? 'Izin disetujui' : 'Izin ditolak') : res.error ?? 'Gagal memproses izin',
+      res.ok ? (decision === 'approve' ? 'good' : 'info') : 'bad',
+    );
     runtime.pushSnapshot();
   },
 

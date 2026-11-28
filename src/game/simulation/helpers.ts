@@ -9,13 +9,31 @@ export function getCompany(world: WorldState, id: string): Company | null {
 
 export function ownerCash(world: WorldState, city: CityState, ownerId: string): number {
   if (ownerId === 'city') return city.budget;
+  if (ownerId === 'player-personal') return world.player.cash;
   return world.companies[ownerId]?.cash ?? 0;
+}
+
+function syncPersonalCitizenCash(world: WorldState): void {
+  if (!world.player.citizenId) return;
+  for (const c of Object.values(world.cities)) {
+    const pc = c.citizens.find((x) => x.id === world.player.citizenId);
+    if (pc) {
+      pc.money = world.player.cash;
+      return;
+    }
+  }
 }
 
 export function creditOwner(world: WorldState, city: CityState, ownerId: string, amount: number): void {
   if (!Number.isFinite(amount) || amount <= 0) return;
   if (ownerId === 'city') {
     city.budget += amount;
+    return;
+  }
+  if (ownerId === 'player-personal') {
+    world.player.cash += amount;
+    world.player.totalProfit += amount;
+    syncPersonalCitizenCash(world);
     return;
   }
   const company = world.companies[ownerId];
@@ -29,6 +47,11 @@ export function debitCash(world: WorldState, city: CityState, ownerId: string, a
   if (!Number.isFinite(amount) || amount <= 0) return;
   if (ownerId === 'city') {
     city.budget -= amount;
+    return;
+  }
+  if (ownerId === 'player-personal') {
+    world.player.cash = Math.max(0, world.player.cash - amount);
+    syncPersonalCitizenCash(world);
     return;
   }
   const company = world.companies[ownerId];

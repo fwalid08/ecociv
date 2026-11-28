@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { boxGeo, cylGeo, matFor, sphereGeo, WINDOW_MAT, LAMP_MAT } from './materials';
 
-export type VehicleKind = 'car' | 'truck' | 'van';
+export type VehicleKind = 'car' | 'bus' | 'truck' | 'van';
 
 const CAR_COLORS = ['#c9533f', '#4f7fa8', '#5f9a6a', '#d8b34a', '#8a6aa8', '#c9c4b8', '#3f6a7c'];
 const VAN_COLORS = ['#e0dcd2', '#b8c4cc', '#d6c7a8'];
+const BUS_COLORS = ['#2f7d8c', '#3b7f5a', '#d19234'];
 
 function hashSeed(seed: string): number {
   let h = 2166136261;
@@ -28,9 +29,16 @@ export class VehicleRig {
   constructor(seed: string, kind: VehicleKind, color?: string) {
     this.kind = kind;
     const h = hashSeed(seed);
-    this.color = color ?? (kind === 'truck' ? CAR_COLORS[h % CAR_COLORS.length] : kind === 'van' ? VAN_COLORS[h % VAN_COLORS.length] : CAR_COLORS[h % CAR_COLORS.length]);
+    this.color =
+      color ??
+      (kind === 'bus'
+        ? BUS_COLORS[h % BUS_COLORS.length]
+        : kind === 'van'
+          ? VAN_COLORS[h % VAN_COLORS.length]
+          : CAR_COLORS[h % CAR_COLORS.length]);
     this.group.add(this.body);
     if (kind === 'car') this.buildCar();
+    else if (kind === 'bus') this.buildBus();
     else if (kind === 'van') this.buildVan();
     else this.buildTruck();
   }
@@ -90,6 +98,67 @@ export class VehicleRig {
     const bumper = new THREE.Mesh(boxGeo(0.1, 0.12, 0.8), matFor('#8a8f96', { metalness: 0.4 }));
     bumper.position.set(0.9, 0.32, 0);
     this.body.add(bumper);
+  }
+
+  private buildBus(): void {
+    const paint = matFor(this.color, { roughness: 0.55, metalness: 0.15 });
+    const skirt = new THREE.Mesh(boxGeo(3.3, 0.22, 1.04), matFor('#2e3338'));
+    skirt.position.y = 0.34;
+    this.body.add(skirt);
+
+    const hull = new THREE.Mesh(boxGeo(3.26, 0.96, 1.06), paint);
+    hull.position.y = 0.9;
+    hull.castShadow = true;
+    this.body.add(hull);
+
+    const roof = new THREE.Mesh(boxGeo(3.16, 0.12, 1.0), matFor('#e8e4da', { roughness: 0.7 }));
+    roof.position.y = 1.42;
+    this.body.add(roof);
+
+    // Side passenger windows along both flanks
+    const sideWin = new THREE.Mesh(boxGeo(2.55, 0.38, 1.08), WINDOW_MAT);
+    sideWin.position.set(-0.08, 1.04, 0);
+    this.body.add(sideWin);
+
+    // Front panoramic windshield + destination marquee
+    const windshield = new THREE.Mesh(boxGeo(0.08, 0.48, 0.92), WINDOW_MAT);
+    windshield.position.set(1.62, 0.98, 0);
+    this.body.add(windshield);
+
+    const marquee = new THREE.Mesh(
+      boxGeo(0.08, 0.14, 0.78),
+      matFor('#ffd36e', { emissive: '#f5b544', emissiveIntensity: 0.85 }),
+    );
+    marquee.position.set(1.62, 1.32, 0);
+    this.body.add(marquee);
+
+    // Gold transit stripe
+    const stripe = new THREE.Mesh(boxGeo(3.28, 0.1, 1.08), matFor('#f0b64b'));
+    stripe.position.y = 0.64;
+    this.body.add(stripe);
+
+    // Roof AC pods
+    for (const x of [-0.65, 0.55]) {
+      const ac = new THREE.Mesh(boxGeo(0.55, 0.1, 0.56), matFor('#c6cbd2'));
+      ac.position.set(x, 1.5, 0);
+      this.body.add(ac);
+    }
+
+    this.wheel(1.05, 0.52, 0.28, 0.19);
+    this.wheel(1.05, -0.52, 0.28, 0.19);
+    this.wheel(-1.05, 0.52, 0.28, 0.19);
+    this.wheel(-1.05, -0.52, 0.28, 0.19);
+
+    for (const z of [-0.34, 0.34]) {
+      const head = new THREE.Mesh(sphereGeo(0.08, 6, 5), LAMP_MAT);
+      head.position.set(1.64, 0.48, z);
+      this.body.add(head);
+      this.headLights.push(head);
+      const tail = new THREE.Mesh(boxGeo(0.05, 0.12, 0.18), matFor('#d24a3f', { emissive: '#c22a1f', emissiveIntensity: 0.7 }));
+      tail.position.set(-1.64, 0.5, z);
+      this.body.add(tail);
+      this.tailLights.push(tail);
+    }
   }
 
   private buildVan(): void {

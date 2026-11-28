@@ -1,5 +1,5 @@
 import type {
-  CityId, CityState, CityVehicle, Citizen, Company, Household, PlayerState, Sex, WorldState,
+  CityId, CityState, CityVehicle, Citizen, Company, EntrepreneurTier, Household, PlayMode, PlayerState, Sex, WorldState,
 } from '../types';
 import { BUILDINGS, isHouse } from './buildings';
 import { PRODUCTS, PRODUCT_IDS } from './products';
@@ -17,6 +17,9 @@ import {
 } from '../entities/Factory';
 import { educationForAge, educationRank, educationWageBonus, isWorkingAge } from '../simulation/socialRules';
 import { mulberry32 } from '../world/grid';
+import { generateWorldPlans } from '../world/layoutGenerator';
+import { defaultCityPolicies, seedInitialGovernmentPermits } from '../simulation/permits';
+import { syncHousingListings } from '../simulation/GovernmentSystem';
 
 const CAR_COLORS = ['#c9533f', '#4f7fa8', '#5f9a6a', '#d8b34a', '#8a6aa8', '#c9c4b8', '#3f6a7c'];
 
@@ -24,32 +27,75 @@ function opposite(sex: Sex): Sex {
   return sex === 'male' ? 'female' : 'male';
 }
 
-export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwind Holdings'): WorldState {
-  const rand = mulberry32(987654);
+export interface NewGameOptions {
+  mode?: PlayMode;
+  tier?: EntrepreneurTier;
+  cityId?: CityId;
+  companySector?: Company['sector'];
+  layoutSeed?: number;
+}
+
+export function createInitialWorld(
+  playerName = 'Wira Adhitama',
+  companyName = 'Nordwind Holdings',
+  opts: NewGameOptions = {},
+): WorldState {
+  const layoutSeed = opts.layoutSeed ?? Math.floor((Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0);
+  const rand = mulberry32(layoutSeed ^ 0x9e3779b9);
+  const plans = generateWorldPlans(CITY_PLANS, layoutSeed);
   const startTime = START_HOUR;
+  const mode: PlayMode = opts.mode ?? 'entrepreneur';
+  const tier: EntrepreneurTier = mode === 'government' ? 'tycoon' : (opts.tier ?? 'tycoon');
+  const startCity: CityId = opts.cityId ?? 'greenfield';
+
+  const startCash =
+    mode === 'government'
+      ? 0
+      : tier === 'zero'
+        ? 150
+        : tier === 'starter'
+          ? 65000
+          : PLAYER_START_CASH;
+  const startCoCash = tier === 'starter' ? 30000 : PLAYER_COMPANY_CASH;
+  const hasStartCompany = mode === 'entrepreneur' && tier !== 'zero';
 
   const player: PlayerState = {
     name: playerName,
-    cash: PLAYER_START_CASH,
-    companyId: 'player-co',
-    activeCompanyId: 'player-co',
-    xp: 0,
-    level: 1,
+    mode,
+    startTier: tier,
+    citizenId: null,
+    cityId: startCity,
+    cash: startCash,
+    companyId: hasStartCompany ? 'player-co' : '',
+    activeCompanyId: hasStartCompany ? 'player-co' : '',
+    xp: tier === 'tycoon' ? 20 : tier === 'starter' ? 5 : 0,
+    level: tier === 'tycoon' ? 3 : 1,
     totalProfit: 0,
   };
 
-  const companies: Record<string, Company> = {
-    'player-co': createCompany('player-co', companyName, 'greenfield', 'commerce', true, PLAYER_COMPANY_CASH, '#f5b544'),
-  };
-
-  const cities = {} as Record<CityId, CityState>;
-  for (const plan of CITY_PLANS) {
-    cities[plan.id] = createCity(plan);
+  const companies: Record<string, Company> = {};
+  if (hasStartCompany) {
+    companies['player-co'] = createCompany(
+      'player-co',
+      companyName || 'Nordwind Holdings',
+      startCity,
+      opts.companySector ?? 'commerce',
+      true,
+      startCoCash,
+      '#f5b544',
+    );
   }
 
-  // AI companies per city
+  const cities = {} as Record<CityId, CityState>;
+  for (const plan of plans) {
+    const city = createCity(plan);
+    city.policies = defaultCityPolicies(mode);
+    cities[plan.id] = city;
+  }
+
+  // AI companies and construction contractor partners per city
   const aiColors = ['#5fb6c9', '#cf7c6a', '#8ea9e0'];
-  CITY_PLANS.forEach((plan, idx) => {
+  plans.forEach((plan, idx) => {
     const id = `co-${plan.id}`;
     companies[id] = createCompany(
       id,
@@ -60,17 +106,40 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
       140000 + rand() * 60000,
       aiColors[idx % aiColors.length],
     );
+    const buildId = `co-build-${plan.id}`;
+    companies[buildId] = createCompany(
+      buildId,
+      `Kontraktor ${plan.name}`,
+      plan.id,
+      'construction',
+      false,
+      75000 + rand() * 25000,
+      '#c98a4a',
+    );
   });
 
   // Place initial buildings + stock ownership
-  for (const plan of CITY_PLANS) {
+  const playerOwnsInitialBuildings = mode === 'entrepreneur' && tier === 'tycoon';
+  for (const plan of plans) {
     const city = cities[plan.id];
     const aiId = `co-${plan.id}`;
     for (const bp of plan.buildings) {
       const pos = findPlacement(city, bp.gx, bp.gz, BUILDINGS[bp.type].terrain, bp.type);
       if (!pos) continue;
-      const publicBuilding = bp.type === 'government' || bp.type === 'school' || bp.type === 'university';
-      const owner = publicBuilding ? 'city' : bp.owner === 'player' ? 'player-co' : aiId;
+      const publicBuilding =
+        bp.type === 'government' ||
+        bp.type === 'school' ||
+        bp.type === 'university' ||
+        bp.type === 'hospital' ||
+        bp.type === 'police' ||
+        bp.type === 'fire_station' ||
+        bp.type === 'military' ||
+        bp.type === 'park';
+      const owner = publicBuilding
+        ? 'city'
+        : bp.owner === 'player' && playerOwnsInitialBuildings
+          ? 'player-co'
+          : aiId;
       createBuilding(city, bp.type, pos.gx, pos.gz, owner);
     }
     for (const pid of PRODUCT_IDS) {
@@ -79,8 +148,8 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
       city.stock[pid] = 0;
       city.ownedStock[pid] = {};
       addStock(city, pid, total * 0.6, 'city');
-      addStock(city, pid, total * 0.3, aiId);
-      addStock(city, pid, total * 0.1, 'player-co');
+      addStock(city, pid, total * (playerOwnsInitialBuildings ? 0.3 : 0.4), aiId);
+      if (playerOwnsInitialBuildings) addStock(city, pid, total * 0.1, 'player-co');
     }
   }
 
@@ -88,7 +157,7 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
   const vehicles: CityVehicle[] = [];
 
   // Families, homes, jobs and schools
-  for (const plan of CITY_PLANS) {
+  for (const plan of plans) {
     const city = cities[plan.id];
     const houses = Object.values(city.buildings)
       .filter((b) => isHouse(b.type) && b.progress >= 1)
@@ -142,15 +211,22 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
         b.spouseId = a.id;
       }
 
+      const father = adults.find((a) => a.sex === 'male') ?? adults[0];
+      const mother = adults.find((a) => a.sex === 'female') ?? adults[1];
+
       const maxChildren = Math.max(0, Math.min(capacity - adults.length, 3));
       const childCount = Math.floor(rand() * (maxChildren + 1));
       for (let i = 0; i < childCount && created < target; i++) {
         const sex: Sex = rand() > 0.5 ? 'female' : 'male';
         const age = Math.floor(rand() * 17);
+        const fatherName = father?.name ?? `Tetua ${familyName}`;
         const citizen = createCitizen(city.id, rand, 1, {
           sex,
           age,
           familyName,
+          fatherName,
+          motherName: mother?.name,
+          nasab: `${sex === 'male' ? 'bin' : 'binti'} ${fatherName}`,
           householdId: household.id,
           homeId: house.id,
           parentIds: adults.map((a) => a.id),
@@ -204,17 +280,52 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
       created++;
     }
 
+    // Spawn Player Character inside the starting city when in entrepreneur mode
+    if (mode === 'entrepreneur' && plan.id === startCity) {
+      const nameParts = playerName.trim().split(/\s+/);
+      const pFamily = nameParts.length > 1 ? nameParts[nameParts.length - 1] : randomFamilyName(rand);
+      const playerHouse = houses[0]?.id ?? null;
+      const pHousehold = createHousehold(city.id, pFamily, 1);
+      pHousehold.homeId = playerHouse;
+      pHousehold.ownsHome = tier === 'tycoon';
+      pHousehold.savings = tier === 'tycoon' ? 25000 : tier === 'starter' ? 8000 : 150;
+      households[pHousehold.id] = pHousehold;
+      const playerCitizen = createCitizen(city.id, rand, 1, {
+        sex: 'male',
+        age: tier === 'tycoon' ? 30 : tier === 'starter' ? 26 : 22,
+        name: playerName.trim() || 'Wira Adhitama',
+        familyName: pFamily,
+        fatherName: `Hadi ${pFamily}`,
+        nasab: `bin Hadi ${pFamily}`,
+        householdId: pHousehold.id,
+        homeId: playerHouse,
+        education: tier === 'tycoon' ? 'university' : tier === 'starter' ? 'vocational' : 'secondary',
+        birthDay: 1 - (tier === 'tycoon' ? 30 : tier === 'starter' ? 26 : 22) * AGE_DAYS_PER_YEAR,
+        isPlayerCharacter: true,
+      });
+      playerCitizen.student = false;
+      playerCitizen.money = startCash;
+      playerCitizen.homeTenure = pHousehold.ownsHome ? 'own' : playerHouse ? 'rent' : 'none';
+      playerCitizen.housingSatisfaction = playerHouse ? 0.72 : 0.25;
+      pHousehold.memberIds.push(playerCitizen.id);
+      city.citizens.unshift(playerCitizen);
+      player.citizenId = playerCitizen.id;
+    }
+
     city.population = city.citizens.length;
 
     // Jobs: educated adults first, but leave some unemployed.
+    // Note: if tier === 'zero', leave the player's character unemployed at start so they actively apply for work!
     const candidates = city.citizens
-      .filter((c) => isWorkingAge(c.age) && !c.student && !c.retired)
+      .filter((c) => isWorkingAge(c.age) && !c.student && !c.retired && !(c.isPlayerCharacter && tier === 'zero'))
       .sort((a, b) => educationRank(b.education) - educationRank(a.education) || a.money - b.money);
     let cursor = 0;
     for (const b of Object.values(city.buildings)) {
       const def = BUILDINGS[b.type];
       if (!def.jobs) continue;
-      for (let k = 0; k < def.jobs && cursor < candidates.length; k++) {
+      // Leave at least 2 slots open in starting city if player is starting with zero capital
+      const maxInitialFill = tier === 'zero' && plan.id === startCity ? Math.max(1, def.jobs - 1) : def.jobs;
+      for (let k = 0; k < maxInitialFill && cursor < candidates.length; k++) {
         const citizen = candidates[cursor++];
         citizen.jobId = b.id;
         citizen.wage = sectorWage(def.category) + educationWageBonus(citizen.education) + Math.round((rand() - 0.5) * 8);
@@ -225,6 +336,7 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
 
     // Schooling and initial vehicles.
     for (const citizen of city.citizens) {
+      if (citizen.isPlayerCharacter) continue;
       if (citizen.age >= 6 && citizen.age < 18) {
         citizen.student = true;
         citizen.schoolId = school?.id ?? null;
@@ -247,7 +359,8 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
         .filter((c): c is Citizen => Boolean(c));
       const driver = members.find((c) => c.jobId && !c.vehicleId && !c.student && !c.retired);
       if (!driver) continue;
-      if (rand() > CAR_OWNERSHIP_CHANCE) continue;
+      if (!driver.isPlayerCharacter && rand() > CAR_OWNERSHIP_CHANCE) continue;
+      if (driver.isPlayerCharacter && tier !== 'tycoon') continue;
       if (household.savings < CAR_PRICE * 0.4) continue;
       const car = createCityVehicle(
         city.id,
@@ -257,10 +370,12 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
         `Mobil ${driver.name}`,
         CAR_COLORS[Math.floor(rand() * CAR_COLORS.length)],
         CAR_PRICE,
+        driver.id,
       );
       vehicles.push(car);
       household.vehicleIds.push(car.id);
       driver.vehicleId = car.id;
+      driver.commuteMode = 'car';
       household.savings = Math.max(0, household.savings - CAR_PRICE * 0.35);
     }
 
@@ -270,15 +385,24 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
     city.history = [{ day: 1, population: city.population, gdp: 0, satisfaction: city.satisfaction }];
   }
 
-  // Public buses for every city.
-  for (const plan of CITY_PLANS) {
+  // Public buses & service vans for every city.
+  for (const plan of plans) {
     for (let i = 0; i < 2; i++) {
-      vehicles.push(createCityVehicle(plan.id, 'bus', 'city', null, `Bus Kota ${i + 1}`, '#2f7d8c', 0));
+      vehicles.push(createCityVehicle(plan.id, 'bus', 'city', null, `Bus Kota ${plan.name} #${i + 1}`, '#2f7d8c', 0, null));
     }
   }
 
+  const introMsg =
+    mode === 'government'
+      ? `Selamat datang Wali Kota ${playerName}. Tata kota modern diacak; atur kebijakan, perizinan warga & usaha.`
+      : tier === 'zero'
+        ? `${playerName} memulai hidup dari nol di ${cities[startCity].name}. Lamar pekerjaan dulu untuk mengumpulkan modal usaha!`
+        : tier === 'starter'
+          ? `${playerName} merintis usaha ${companyName} di ${cities[startCity].name} dengan modal awal.`
+          : `Selamat datang di ECOCIV. Konglomerasi ${companyName} siap berekspansi di tiga kota.`;
+
   const world: WorldState = {
-    version: 2,
+    version: 3,
     time: startTime,
     startTime,
     player,
@@ -288,10 +412,10 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
     cities,
     shipments: [],
     loans: [],
-    activeCityId: 'greenfield',
+    activeCityId: startCity,
     log: [
-      { id: 'log-1', time: startTime, text: 'Selamat datang di ECOCIV. Dunia ekonomi lembah dimulai.', kind: 'info' },
-      { id: 'log-2', time: startTime, text: 'Keluarga-keluarga mulai menetap. Sekolah dan bus kota beroperasi.', kind: 'good' },
+      { id: 'log-1', time: startTime, text: introMsg, kind: 'info' },
+      { id: 'log-2', time: startTime, text: 'Tata letak kota modern dengan jalan tanah, aspal, rute kontainer & jalan layang aktif.', kind: 'good' },
     ],
     lastDay: 1,
     settings: { shadows: true, quality: 'high', cameraSpeed: 1 },
@@ -305,6 +429,8 @@ export function createInitialWorld(playerName = 'Pemain', companyName = 'Nordwin
       city.priceHistory[pid] = [city.prices[pid]];
       city.openPrices[pid] = city.prices[pid];
     }
+    syncHousingListings(world, city);
+    if (mode === 'government') seedInitialGovernmentPermits(world, city);
   }
 
   return world;

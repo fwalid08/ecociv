@@ -169,16 +169,16 @@
 }
 
 .menu-panel {
-  margin-top: 22px;
-  max-width: 430px;
-  padding: 18px;
+  margin-top: 16px;
+  max-width: 470px;
+  padding: 16px;
   border-radius: 16px;
-  background: rgba(12, 17, 23, 0.8);
+  background: rgba(12, 17, 23, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(14px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   animation: fadeIn 0.25s ease;
 }
 .menu-panel-head {
@@ -197,6 +197,57 @@
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.07em;
+  color: var(--muted);
+}
+.field-row-2 {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 8px;
+}
+.choice-grid {
+  display: grid;
+  gap: 6px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.choice-grid.cols-2 {
+  grid-template-columns: 1fr 1fr;
+}
+.choice-grid.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.choice-btn {
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: all 0.15s ease;
+}
+.choice-btn:hover {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+.choice-btn.active {
+  border-color: rgba(240, 182, 75, 0.48);
+  background: rgba(240, 182, 75, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(240, 182, 75, 0.2);
+}
+.choice-btn strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f4f6f9;
+}
+.choice-btn.active strong {
+  color: #f6cd80;
+}
+.choice-btn small {
+  font-size: 8.5px;
+  line-height: 1.3;
   color: var(--muted);
 }
 .start-summary {

@@ -4,6 +4,15 @@ import { PRODUCTS } from '../data/products';
 import { addStock } from '../entities/Factory';
 import { debitCash, sellStock, staffFactor } from './helpers';
 
+const POWERED_INDUSTRIAL_TYPES = new Set(['mill', 'bakery', 'sawmill', 'steelmill', 'workshop', 'factory']);
+
+export function powerBoostForCity(city: WorldState['cities'][keyof WorldState['cities']]): number {
+  const stations = Object.values(city.buildings).filter(
+    (b) => b.type === 'power_substation' && b.progress >= 1 && staffFactor(b) > 0.2,
+  ).length;
+  return 1 + Math.min(0.3, stations * 0.12);
+}
+
 /**
  * Production: consumes inputs (paid to their owners), creates output owned by the
  * building's company. Input cost is booked as building expense; production value
@@ -11,6 +20,7 @@ import { debitCash, sellStock, staffFactor } from './helpers';
  */
 export function runProduction(world: WorldState, city: WorldState['cities'][keyof WorldState['cities']], dt: number): void {
   const dayFactor = dt / 24;
+  const powerMult = powerBoostForCity(city);
   for (const b of Object.values(city.buildings)) {
     if (b.progress < 1) continue;
     const def = BUILDINGS[b.type];
@@ -18,7 +28,8 @@ export function runProduction(world: WorldState, city: WorldState['cities'][keyo
     const owner = world.companies[b.ownerId];
     const staff = staffFactor(b);
     const target = owner ? owner.productionTarget : 1;
-    let factor = staff * target;
+    const gridBoost = POWERED_INDUSTRIAL_TYPES.has(b.type) ? powerMult : 1;
+    let factor = staff * target * gridBoost;
 
     if (factor <= 0.001) {
       b.utilization = b.utilization * 0.95;

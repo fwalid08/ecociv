@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
-import { BUILDABLE_TYPES, BUILDINGS } from '../../game/data/buildings';
+import { BUILDABLE_TYPES, BUILDINGS, isHouse, isMunicipalOnly } from '../../game/data/buildings';
 import { PRODUCTS } from '../../game/data/products';
 import { Bar } from '../common/UI';
 import { formatMoney, formatNumber } from '../../utils/format';
-import type { ProductId } from '../../game/types';
+import type { BuildingCategory, ProductId } from '../../game/types';
 
 const CATEGORY_LABEL: Record<string, string> = {
   residential: 'Hunian',
@@ -19,12 +20,45 @@ export function ConstructionPanel() {
   const buildType = useGameStore((s) => s.buildType);
   const setBuildType = useGameStore((s) => s.setBuildType);
   const cancelBuild = useGameStore((s) => s.cancelBuild);
+  const setPanel = useGameStore((s) => s.setPanel);
+  const [catFilter, setCatFilter] = useState<'all' | BuildingCategory>('all');
   if (!snap) return null;
   const c = snap.activeCity;
+  const isGov = snap.player.mode === 'government';
+  const hasCompany = Boolean(snap.player.activeCompanyId);
+  const availableFunds = isGov ? c.budget : snap.player.cash;
   const queue = c.buildings.filter((b) => b.progress < 1);
+  const allowedTypes = BUILDABLE_TYPES.filter((type) => isGov || !isMunicipalOnly(type));
+  const availableCategories = (Object.keys(CATEGORY_LABEL) as BuildingCategory[]).filter((cat) =>
+    allowedTypes.some((type) => BUILDINGS[type].category === cat),
+  );
+  const visibleTypes = allowedTypes.filter((type) => catFilter === 'all' || BUILDINGS[type].category === catFilter);
 
   return (
     <div className="panel-stack">
+      {!isGov && !hasCompany && (
+        <div className="notice-card accent">
+          <strong>🏠 Properti Pribadi & Usaha</strong>
+          <p>
+            Anda dapat membangun rumah pribadi langsung memakai dana pribadi, atau dirikan perusahaan di panel Usaha
+            (butuh $3.500) untuk membangun toko, ladang, dan pabrik.
+          </p>
+          <button className="btn small primary" onClick={() => setPanel('businesses')}>
+            Buka Panel Usaha &amp; Properti
+          </button>
+        </div>
+      )}
+
+      {isGov && (
+        <div className="notice-card">
+          <strong>🏛 Pembangunan Pemerintah Kota</strong>
+          <p>
+            Dana pembangunan diambil dari <strong>Kas Kota ({formatMoney(c.budget, true)})</strong>.
+            Bangun apartemen, rumah sakit, kantor polisi, pemadam kebakaran, kantor militer, atau gardu listrik.
+          </p>
+        </div>
+      )}
+
       {buildType && (
         <div className="build-active">
           <div>
@@ -51,11 +85,30 @@ export function ConstructionPanel() {
       )}
 
       <div className="panel-block">
-        <div className="block-title">Katalog bangunan</div>
+        <div className="block-title">
+          <span>Katalog bangunan</span>
+          <span className="block-title-sub">
+            {isGov ? `Kas Kota ${formatMoney(c.budget, true)}` : `Kas Pribadi ${formatMoney(snap.player.cash, true)}`}
+          </span>
+        </div>
+        <div className="filter-row">
+          <button type="button" className={`filter-btn ${catFilter === 'all' ? 'active' : ''}`} onClick={() => setCatFilter('all')}>Semua</button>
+          {availableCategories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              className={`filter-btn ${catFilter === cat ? 'active' : ''}`}
+              onClick={() => setCatFilter(cat)}
+            >
+              {CATEGORY_LABEL[cat]}
+            </button>
+          ))}
+        </div>
         <div className="build-grid">
-          {BUILDABLE_TYPES.map((type) => {
+          {visibleTypes.map((type) => {
             const def = BUILDINGS[type];
-            const affordable = snap.player.cash >= def.cost;
+            const canOwn = isGov || hasCompany || isHouse(type);
+            const affordable = canOwn && availableFunds >= def.cost;
             const recipe = def.recipe;
             return (
               <div className={`build-card ${buildType === type ? 'active' : ''} ${!affordable ? 'disabled' : ''}`} key={type}>
@@ -68,10 +121,13 @@ export function ConstructionPanel() {
                 </div>
                 <p className="build-desc">{def.desc}</p>
                 <div className="build-meta">
-                  <span className={affordable ? '' : 'bad'}>{formatMoney(def.cost)}</span>
+                  <span className={availableFunds >= def.cost ? '' : 'bad'}>{formatMoney(def.cost)}</span>
                   {def.jobs > 0 && <span>{def.jobs} pekerjaan</span>}
                   {def.housing > 0 && <span>{def.housing} hunian</span>}
                   {type === 'warehouse' && <span>+kapasitas gudang</span>}
+                  {type === 'power_substation' && <span>+12% efisiensi industri</span>}
+                  {type === 'hospital' && <span>+usia &amp; bahagia</span>}
+                  {(type === 'police' || type === 'fire_station' || type === 'military') && <span>+keamanan kota</span>}
                   {type === 'fishery' && <span>butuh tepi air</span>}
                 </div>
                 {recipe && (
@@ -92,19 +148,22 @@ export function ConstructionPanel() {
                 <button
                   className="btn small full"
                   disabled={!affordable}
+                  aria-label={`Bangun ${def.name}`}
                   onClick={() => setBuildType(type)}
                 >
-                  {affordable ? 'Bangun' : 'Dana kurang'}
+                  {!canOwn ? 'Butuh usaha' : affordable ? 'Bangun' : 'Dana kurang'}
                 </button>
               </div>
             );
           })}
         </div>
         <p className="hint">
-          Setiap bangunan memakan satu petak. Tidak boleh menimpa bangunan lain, harus berada di dalam
-          batas kota, dan bersebelahan dengan jalan. Dana pembangunan diambil dari kas pribadi Anda.
+          {isGov
+            ? 'Dana pembangunan diambil dari Kas Kota atas nama Pemerintah Kota. Lokasi mengikuti kebijakan zonasi.'
+            : 'Dana pembangunan diambil dari kas pribadi Anda untuk perusahaan aktif (atau masuk loket IMB bila wajib izin).'}
         </p>
       </div>
     </div>
   );
 }
+

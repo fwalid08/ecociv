@@ -3,7 +3,8 @@ import { BUILDINGS } from '../../game/data/buildings';
 import type { BuildingType } from '../../game/types';
 import { formatMoney } from '../../utils/format';
 
-const QUICK: BuildingType[] = ['house', 'farm', 'market', 'warehouse'];
+const QUICK_ENTREPRENEUR: BuildingType[] = ['house', 'shop', 'farm', 'warehouse'];
+const QUICK_GOV: BuildingType[] = ['house', 'apartment', 'hospital', 'police'];
 
 const KIND_ICON: Record<string, string> = {
   agriculture: '🌾',
@@ -19,6 +20,7 @@ export function BottomBar() {
   const cancelBuild = useGameStore((s) => s.cancelBuild);
   const togglePause = useGameStore((s) => s.togglePause);
   if (!snap) return null;
+  const quickList = snap.player.mode === 'government' ? QUICK_GOV : QUICK_ENTREPRENEUR;
 
   return (
     <footer className="bottombar">
@@ -59,7 +61,7 @@ export function BottomBar() {
         ) : (
           <div className="quick-build">
             <span className="quick-label">Bangun cepat</span>
-            {QUICK.map((type) => (
+            {quickList.map((type) => (
               <button
                 key={type}
                 className="quick-btn"

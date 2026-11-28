@@ -27,12 +27,17 @@ export function EconomyPanel() {
   const populationSeries = c.history.map((h) => h.population);
   const satisfactionSeries = c.history.map((h) => h.satisfaction);
   const gdpSeries = c.history.map((h) => h.gdp);
+  const isGov = snap.player.mode === 'government';
 
   return (
     <div className="panel-stack">
       <div className="stat-grid">
         <Stat label="PDB harian" value={formatMoney(gdp, true)} sub="nilai produksi bruto" />
-        <Stat label="Anggaran kota" value={formatMoney(c.budget, true)} tone={c.budget < 0 ? 'bad' : undefined} sub={`masuk ${formatMoney(c.taxIncomeToday, true)} · keluar ${formatMoney(c.taxExpenseToday, true)}`} />
+        {isGov ? (
+          <Stat label="Anggaran kota" value={formatMoney(c.budget, true)} tone={c.budget < 0 ? 'bad' : undefined} sub={`masuk ${formatMoney(c.taxIncomeToday, true)} · keluar ${formatMoney(c.taxExpenseToday, true)}`} />
+        ) : (
+          <Stat label="Kas pribadi" value={formatMoney(snap.player.cash, true)} sub={`${snap.ownedBuildings.length} properti dimiliki`} />
+        )}
         <Stat label="Volume dagang" value={formatMoney(c.tradeVolume, true)} sub="sejak awal permainan" />
         <Stat label="Stok kota" value={formatNumber(stockTotal)} sub={`kapasitas ${formatNumber(c.warehouseCapacity)}`} />
       </div>
@@ -92,8 +97,9 @@ export function EconomyPanel() {
           <strong>{Math.round(c.taxRateBusiness * 100)}%</strong>
         </div>
         <p className="hint">
-          Pajak mengisi anggaran kota tetapi menurunkan kebahagiaan warga dan laba perusahaan. Atur di
-          panel Pemerintah.
+          {isGov
+            ? 'Pajak mengisi anggaran kota tetapi menurunkan kebahagiaan warga dan laba perusahaan. Atur di panel Pemerintah.'
+            : 'Tarif pajak penduduk dan usaha ditetapkan oleh Pemerintah Kota dan memengaruhi laba bersih bisnis Anda.'}
         </p>
       </div>
     </div>

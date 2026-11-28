@@ -11,8 +11,35 @@ import { cellAt, footprintCells, footprintDims } from './grid';
  */
 export function migrateWorld(world: WorldState): number {
   let moved = 0;
+  if (!world.player.mode) world.player.mode = 'entrepreneur';
+  if (!world.player.startTier) world.player.startTier = 'tycoon';
+  if (world.player.citizenId === undefined) world.player.citizenId = null;
+  if (!world.player.cityId) world.player.cityId = world.activeCityId ?? 'greenfield';
   for (const city of Object.values(world.cities)) {
+    if (!city.policies) {
+      city.policies = {
+        buildingPermit: world.player.mode === 'government' ? 'review' : 'auto',
+        businessPermit: world.player.mode === 'government' ? 'review' : 'auto',
+        identityPolicy: world.player.mode === 'government' ? 'review' : 'auto',
+        immigrationPolicy: world.player.mode === 'government' ? 'review' : 'open',
+        allowIndustrialNearHomes: true,
+        restrictedZones: [],
+      };
+    }
+    if (!city.permits) city.permits = [];
     moved += relocateInvalidBuildings(city);
+    for (const c of city.citizens) {
+      if (!c.nasab) {
+        c.nasab = `${c.sex === 'male' ? 'bin' : 'binti'} ${c.fatherName ?? `Tetua ${c.familyName}`}`;
+      }
+      if (c.idVerified === undefined) {
+        c.idVerified = c.age >= 17;
+        const code = city.id === 'greenfield' ? 'GF' : city.id === 'ironvale' ? 'IV' : 'PT';
+        if (c.idVerified && !c.idNumber) {
+          c.idNumber = `KTP-${code}-${c.id.replace(/[^a-zA-Z0-9]/g, '').slice(-5).toUpperCase()}`;
+        }
+      }
+    }
   }
   return moved;
 }

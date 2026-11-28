@@ -18,6 +18,8 @@ export function OverviewPanel() {
   const gdp = c.buildings.reduce((sum, b) => sum + b.revenueToday, 0);
   const recent = snap.log.slice(0, 5);
   const jobGap = c.jobsTotal - c.jobsFilled;
+  const isGov = snap.player.mode === 'government';
+  const myCompanies = snap.companies.filter((co) => co.isPlayer).length;
 
   return (
     <div className="panel-stack">
@@ -45,7 +47,11 @@ export function OverviewPanel() {
         <Stat label="Populasi" value={c.population} sub={`${Math.round(occupancy * 100)}% hunian terpakai`} />
         <Stat label="Tingkat kerja" value={`${Math.round(c.employment * 100)}%`} sub={`${jobGap > 0 ? `${jobGap} lowongan` : 'tenaga kerja cukup'}`} />
         <Stat label="PDB harian" value={formatMoney(gdp, true)} sub="nilai produksi" />
-        <Stat label="Anggaran kota" value={formatMoney(c.budget, true)} sub={`pajak ${Math.round(c.taxRateResidential * 100)}% / ${Math.round(c.taxRateBusiness * 100)}%`} />
+        {isGov ? (
+          <Stat label="Anggaran kota" value={formatMoney(c.budget, true)} sub={`pajak ${Math.round(c.taxRateResidential * 100)}% / ${Math.round(c.taxRateBusiness * 100)}%`} />
+        ) : (
+          <Stat label="Aset & usaha" value={formatMoney(snap.player.cash, true)} sub={`${snap.ownedBuildings.length} properti · ${myCompanies} usaha`} />
+        )}
       </div>
 
       <div className="panel-block">

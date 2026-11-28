@@ -6,7 +6,7 @@ import { setNightLighting } from './materials';
 import { footprintDims, worldToCell } from '../world/grid';
 import { canBuild } from '../actions';
 import { BUILDINGS } from '../data/buildings';
-import type { RendererHandle } from '../runtime';
+import type { RendererHandle, VehiclePickInfo } from '../runtime';
 import { WORLD_SCALE } from './scale';
 
 export interface WorldCallbacks {
@@ -53,6 +53,7 @@ export class WorldRenderer implements RendererHandle {
   private lastPointer = { x: 0, y: 0 };
   private resizeObserver: ResizeObserver;
   private disposed = false;
+  readonly isSoftwareGl: boolean;
 
   constructor(container: HTMLElement, world: WorldState, callbacks: WorldCallbacks) {
     this.container = container;
@@ -60,9 +61,19 @@ export class WorldRenderer implements RendererHandle {
     this.callbacks = callbacks;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    let glRenderer = '';
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      glRenderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) ?? '');
+    } catch {
+      glRenderer = '';
+    }
+    this.isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(glRenderer);
+
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(container.clientWidth || 800, container.clientHeight || 600);
-    this.renderer.shadowMap.enabled = world.settings.shadows;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && world.settings.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.02;
@@ -88,7 +99,7 @@ export class WorldRenderer implements RendererHandle {
 
     this.sun = new THREE.DirectionalLight(0xfff2dc, 2.1);
     this.sun.position.set(80, 120, 60);
-    this.sun.castShadow = world.settings.shadows;
+    this.sun.castShadow = !this.isSoftwareGl && world.settings.shadows;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 10;
     this.sun.shadow.camera.far = 460;
@@ -346,15 +357,16 @@ export class WorldRenderer implements RendererHandle {
     this.cityView.setSelection(kind, id);
   }
 
-  focusOn(kind: 'building' | 'citizen' | null, id: string | null): void {
+  focusOn(kind: 'building' | 'citizen' | 'vehicle' | null, id: string | null): void {
     if (!kind || !id) return;
     const pos = this.cityView.positionOf(kind, id);
-    if (pos) this.controls.focus(pos, kind === 'citizen' ? 20 : 26);
+    if (pos) this.controls.focus(pos, kind === 'citizen' ? 20 : kind === 'vehicle' ? 22 : 26);
   }
 
   setShadows(enabled: boolean): void {
-    this.renderer.shadowMap.enabled = enabled;
-    this.sun.castShadow = enabled;
+    const allow = !this.isSoftwareGl && enabled;
+    this.renderer.shadowMap.enabled = allow;
+    this.sun.castShadow = allow;
     this.renderer.shadowMap.needsUpdate = true;
   }
 
@@ -362,7 +374,7 @@ export class WorldRenderer implements RendererHandle {
     this.controls.speedScale = Math.max(0.4, Math.min(2.5, speed));
   }
 
-  getVehicleInfo(id: string): { label: string; kind: string; shipmentId?: string } | null {
+  getVehicleInfo(id: string): VehiclePickInfo | null {
     return this.cityView.getVehicleInfo(id);
   }
 
@@ -391,7 +403,7 @@ export class WorldRenderer implements RendererHandle {
     const lightUp = Math.max(0.55, elevation);
     this.sun.position.set(flat.x * 58 * WORLD_SCALE, (lightUp * 85 + 14) * WORLD_SCALE, flat.y * 58 * WORLD_SCALE);
     this.sun.target.position.set(0, 0, 0);
-    this.sun.castShadow = this.world.settings.shadows;
+    this.sun.castShadow = !this.isSoftwareGl && this.world.settings.shadows;
     this.sun.intensity = 0.7 + Math.max(0, elevation) * 1.85;
     this.sun.color
       .copy(MOONLIGHT)

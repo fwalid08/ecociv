@@ -18,6 +18,11 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     category: 'residential', cost: 52000, opexDay: 90, jobs: 0, housing: 36, size: 2, w: 2, d: 2, terrain: 'grass',
     icon: '🏘️', palette: pal('#f4f1e9', '#5d6b74', '#d9dde0'), constructionHours: 22, tier: 'high',
   },
+  apartment: {
+    type: 'apartment', name: 'Gedung Apartemen', desc: 'Menara hunian modern padat penduduk dengan balkon bertingkat. Kapasitas 64 orang.',
+    category: 'residential', cost: 68000, opexDay: 140, jobs: 2, housing: 64, size: 2, w: 2, d: 2, terrain: 'grass',
+    icon: '🏢', palette: pal('#dfe4ea', '#4a5d73', '#f3f5f8'), constructionHours: 24, tier: 'mid',
+  },
   school: {
     type: 'school', name: 'Sekolah', desc: 'Mendidik anak usia 6–17 tahun. Warga belajar di sini pada hari kerja.',
     category: 'civic', cost: 30000, opexDay: 180, jobs: 6, housing: 0, size: 2, w: 2, d: 2, terrain: 'grass',
@@ -27,6 +32,31 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     type: 'university', name: 'Universitas', desc: 'Pendidikan tinggi untuk warga dewasa muda. Meningkatkan upah dan peluang karier.',
     category: 'civic', cost: 85000, opexDay: 500, jobs: 12, housing: 0, size: 3, w: 3, d: 2, terrain: 'grass',
     icon: '🎓', palette: pal('#e9e3d5', '#4f5f7a', '#f5f1e7'), constructionHours: 26,
+  },
+  hospital: {
+    type: 'hospital', name: 'Rumah Sakit', desc: 'Layanan kesehatan modern dengan IGD dan helipad. Meningkatkan kesehatan dan angka harapan hidup warga.',
+    category: 'civic', cost: 92000, opexDay: 420, jobs: 12, housing: 0, size: 3, w: 3, d: 2, terrain: 'grass',
+    icon: '🏥', palette: pal('#f2f6f9', '#3f7c94', '#d94d4d'), constructionHours: 24,
+  },
+  police: {
+    type: 'police', name: 'Kantor Polisi', desc: 'Menjaga keamanan kota, patroli lalu lintas, dan menurunkan keluhan kriminalitas.',
+    category: 'civic', cost: 48000, opexDay: 210, jobs: 8, housing: 0, size: 2, w: 2, d: 1, terrain: 'grass',
+    icon: '🚓', palette: pal('#cfd8e3', '#2e476b', '#4d88d6'), constructionHours: 16,
+  },
+  fire_station: {
+    type: 'fire_station', name: 'Pemadam Kebakaran', desc: 'Armada pemadam dan penyelamatan darurat kota. Meningkatkan rasa aman warga.',
+    category: 'civic', cost: 52000, opexDay: 220, jobs: 7, housing: 0, size: 2, w: 2, d: 1, terrain: 'grass',
+    icon: '🚒', palette: pal('#e8ded5', '#b83d35', '#f2e8dc'), constructionHours: 16,
+  },
+  military: {
+    type: 'military', name: 'Kantor Militer', desc: 'Markas pertahanan & komando strategis. Memperkuat stabilitas dan ketahanan kota.',
+    category: 'civic', cost: 110000, opexDay: 480, jobs: 14, housing: 0, size: 2, w: 2, d: 2, terrain: 'grass',
+    icon: '🎖️', palette: pal('#6c7460', '#484f3f', '#a69e7c'), constructionHours: 26,
+  },
+  power_substation: {
+    type: 'power_substation', name: 'Gardu Listrik', desc: 'Distribusi daya tegangan tinggi untuk pabrik dan gedung modern. Memacu produktivitas industri.',
+    category: 'industry', cost: 44000, opexDay: 160, jobs: 4, housing: 0, size: 2, w: 2, d: 1, terrain: 'grass',
+    icon: '⚡', palette: pal('#9aa3ad', '#4e5661', '#e0b341'), constructionHours: 14,
   },
   farm: {
     type: 'farm', name: 'Ladang', desc: 'Menanam gandum dan sayuran untuk kota.',
@@ -131,7 +161,9 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 export const BUILDING_TYPES = Object.keys(BUILDINGS) as BuildingType[];
 
 export const BUILDABLE_TYPES: BuildingType[] = [
-  'house', 'house_mid', 'house_high', 'school', 'university', 'farm', 'ranch', 'mill', 'bakery', 'sawmill',
+  'house', 'house_mid', 'house_high', 'apartment',
+  'school', 'university', 'hospital', 'police', 'fire_station', 'military', 'power_substation',
+  'farm', 'ranch', 'mill', 'bakery', 'sawmill',
   'steelmill', 'workshop', 'factory', 'fishery', 'warehouse', 'market', 'shop', 'coffee',
   'bank', 'government', 'park',
 ];
@@ -140,10 +172,18 @@ export function isProductionBuilding(type: BuildingType): boolean {
   return Boolean(BUILDINGS[type].recipe);
 }
 
-export const HOUSE_TYPES: BuildingType[] = ['house', 'house_mid', 'house_high'];
+export const HOUSE_TYPES: BuildingType[] = ['house', 'house_mid', 'house_high', 'apartment'];
+
+export const MUNICIPAL_ONLY_TYPES: ReadonlySet<BuildingType> = new Set([
+  'government', 'police', 'fire_station', 'military', 'school', 'university', 'hospital', 'park',
+]);
+
+export function isMunicipalOnly(type: BuildingType): boolean {
+  return MUNICIPAL_ONLY_TYPES.has(type);
+}
 
 export function isHouse(type: BuildingType): boolean {
-  return type === 'house' || type === 'house_mid' || type === 'house_high';
+  return type === 'house' || type === 'house_mid' || type === 'house_high' || type === 'apartment';
 }
 
 export function isSchool(type: BuildingType): boolean {

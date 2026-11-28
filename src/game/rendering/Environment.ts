@@ -107,12 +107,27 @@ export class Environment {
     mesh.receiveShadow = false;
     this.group.add(mesh);
 
-    // shoreline stones
+    // shoreline stones and waterfront quay edging
     const rand = mulberry32(city.layout.seed + 91);
     const stoneMat = matFor('#8f8b7e', { flat: true, roughness: 1 });
+    const quayMat = matFor('#9c9689', { roughness: 0.9 });
     for (const w of city.layout.water) {
-      if (rand() > 0.22) continue;
       const p = cellToWorld(w.gx, w.gz);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = w.gx + dx;
+        const nz = w.gz + dz;
+        if (nx < 0 || nz < 0 || nx >= GRID || nz >= GRID) continue;
+        if (waterSet.has(`${nx},${nz}`)) continue;
+        const isHorizontal = dx === 0;
+        const quay = new THREE.Mesh(
+          boxGeo(isHorizontal ? CELL + 0.04 : 0.28, 0.28, isHorizontal ? 0.28 : CELL + 0.04),
+          quayMat,
+        );
+        quay.position.set(p.x + dx * (CELL / 2 - 0.14), 0.16, p.z + dz * (CELL / 2 - 0.14));
+        quay.receiveShadow = true;
+        this.group.add(quay);
+      }
+      if (rand() > 0.22) continue;
       const stone = new THREE.Mesh(sphereGeo(0.22 + rand() * 0.2, 6, 4), stoneMat);
       stone.position.set(p.x + (rand() - 0.5) * 3, 0.16, p.z + (rand() - 0.5) * 3);
       stone.scale.y = 0.6;
@@ -169,11 +184,11 @@ export class Environment {
     // decorative ring outside the grid
     for (let i = 0; i < 28; i++) {
       const a = rand() * Math.PI * 2;
-      const r = 35 + rand() * 16;
+      const r = 36 + rand() * 15;
       this.makeTree(Math.cos(a) * r, Math.sin(a) * r, 1.0 + rand() * 0.8, rand, undefined, false);
     }
     // a few bushes inside
-    for (let i = 0; i < 58; i++) {
+    for (let i = 0; i < 42; i++) {
       const gx = Math.floor(rand() * GRID);
       const gz = Math.floor(rand() * GRID);
       if (city.grid[gz][gx] !== 'grass') continue;
@@ -207,23 +222,28 @@ export class Environment {
     const cx = city.layout.roadsX;
     const cz = city.layout.roadsZ;
     for (const gx of cx) {
+      const kx = city.layout.roadsXKinds?.[gx] ?? 'asphalt';
       for (const gz of cz) {
+        const kz = city.layout.roadsZKinds?.[gz] ?? 'asphalt';
+        if (kx === 'dirt' && kz === 'dirt') continue;
         const p = cellToWorld(gx, gz);
-        put(p.x - 1.7, p.z - 1.7);
+        put(p.x - 1.78, p.z - 1.78);
       }
     }
     for (const gx of cx) {
+      if ((city.layout.roadsXKinds?.[gx] ?? 'asphalt') === 'dirt') continue;
       for (let gz = 1; gz < GRID; gz += 5) {
         if (cz.includes(gz)) continue;
         const p = cellToWorld(gx, gz);
-        put(p.x - 1.6, p.z - 1.9);
+        put(p.x - 1.68, p.z - 1.9);
       }
     }
     for (const gz of cz) {
+      if ((city.layout.roadsZKinds?.[gz] ?? 'asphalt') === 'dirt') continue;
       for (let gx = 1; gx < GRID; gx += 5) {
         if (cx.includes(gx)) continue;
         const p = cellToWorld(gx, gz);
-        put(p.x - 1.9, p.z - 1.6);
+        put(p.x - 1.9, p.z - 1.68);
       }
     }
   }

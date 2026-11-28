@@ -1,20 +1,33 @@
 import type { BuildingType, CityId, WorldState } from './types';
-import { createInitialWorld } from './data/initialWorld';
+import { createInitialWorld, type NewGameOptions } from './data/initialWorld';
 import { SimulationEngine } from './engine/SimulationEngine';
 import { GameLoop } from './engine/GameLoop';
 import { buildSnapshot, type GameSnapshot } from './snapshot';
 import { SNAPSHOT_INTERVAL } from './data/economyConfig';
 import { SaveService } from '../services/SaveService';
 
+export interface VehiclePickInfo {
+  label: string;
+  kind: string;
+  shipmentId?: string;
+  plate?: string;
+  driverCitizenId?: string | null;
+  passengerIds?: string[];
+  statusLabel?: string;
+  destinationBuildingId?: string | null;
+  purpose?: string;
+}
+
 export interface RendererHandle {
+  isSoftwareGl?: boolean;
   update(realDt: number, simDt: number): void;
   setActiveCity(cityId: CityId): void;
   setBuildMode(type: BuildingType | null): void;
   setSelected(kind: string | null, id: string | null): void;
-  focusOn(kind: 'building' | 'citizen' | null, id: string | null): void;
+  focusOn(kind: 'building' | 'citizen' | 'vehicle' | null, id: string | null): void;
   setShadows(enabled: boolean): void;
   setCameraSpeed(speed: number): void;
-  getVehicleInfo?(id: string): { label: string; kind: string; shipmentId?: string } | null;
+  getVehicleInfo?(id: string): VehiclePickInfo | null;
   dispose(): void;
 }
 
@@ -37,14 +50,15 @@ class GameRuntime {
 
   setRenderer(renderer: RendererHandle | null): void {
     this.renderer = renderer;
+    this.loop.setSoftwareGl(Boolean(renderer?.isSoftwareGl));
     if (renderer && this.world) {
       renderer.setShadows(this.world.settings.shadows);
       renderer.setCameraSpeed(this.world.settings.cameraSpeed);
     }
   }
 
-  startNewGame(playerName: string, companyName: string): void {
-    const world = createInitialWorld(playerName, companyName);
+  startNewGame(playerName: string, companyName: string, opts?: NewGameOptions): void {
+    const world = createInitialWorld(playerName, companyName, opts);
     this.attachWorld(world);
     this.pushSnapshot();
   }
@@ -97,7 +111,7 @@ class GameRuntime {
     this.renderer?.setSelected(kind, id);
   }
 
-  focusOn(kind: 'building' | 'citizen' | null, id: string | null): void {
+  focusOn(kind: 'building' | 'citizen' | 'vehicle' | null, id: string | null): void {
     this.renderer?.focusOn(kind, id);
   }
 

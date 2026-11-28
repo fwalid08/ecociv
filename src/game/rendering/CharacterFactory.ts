@@ -1,11 +1,29 @@
 import * as THREE from 'three';
 import { boxGeo, capsuleGeo, coneGeo, matFor, sphereGeo } from './materials';
 
+import type { LifeStage, Sex } from '../types';
+
 const SKIN = ['#e8c29a', '#d9a878', '#b9825a', '#8d5f42', '#f0d0ae'];
 const SHIRT = ['#4f7fa8', '#b8544a', '#5f9a6a', '#b8953f', '#7a5aa8', '#c96a8a', '#4a8f96', '#9a6b3f'];
 const PANTS = ['#3d4a5c', '#5a5046', '#3f5a48', '#574152', '#465063'];
 const HAIR = ['#2f2620', '#5a3a22', '#8a6a3a', '#1f1c1a', '#7b5a44', '#c9b184'];
 const SHOES = ['#2c2c2c', '#4a3526', '#3d3a35'];
+
+export interface CharacterVisualOpts {
+  sex?: Sex;
+  lifeStage?: LifeStage;
+  isPlayer?: boolean;
+}
+
+export function scaleForLifeStage(stage: LifeStage): number {
+  switch (stage) {
+    case 'baby': return 0.42;
+    case 'child': return 0.66;
+    case 'teen': return 0.85;
+    case 'elder': return 0.94;
+    default: return 1.0;
+  }
+}
 
 function hash(str: string): number {
   let h = 2166136261;
@@ -34,15 +52,16 @@ export class CharacterRig {
   shinL = new THREE.Group();
   shinR = new THREE.Group();
   crate: THREE.Mesh;
+  private hairMesh: THREE.Mesh;
   private bag: THREE.Object3D | null = null;
   readonly height = 1.85;
 
-  constructor(seed: string) {
+  constructor(seed: string, opts: CharacterVisualOpts = {}) {
     const h = hash(seed);
     const skin = pick(SKIN, h, 2);
-    const shirt = pick(SHIRT, h, 6);
+    const shirt = opts.isPlayer ? '#f0b64b' : pick(SHIRT, h, 6);
     const pants = pick(PANTS, h, 10);
-    const hair = pick(HAIR, h, 14);
+    const hair = opts.lifeStage === 'elder' ? '#cfd3da' : pick(HAIR, h, 14);
     const shoes = pick(SHOES, h, 18);
 
     const skinMat = matFor(skin, { roughness: 0.75 });
@@ -65,10 +84,10 @@ export class CharacterRig {
     this.body.add(this.torso);
     const chest = new THREE.Mesh(capsuleGeo(0.17, 0.26, 3, 8), shirtMat);
     chest.position.y = 0.3;
-    chest.scale.set(1.12, 1, 0.82);
+    chest.scale.set(opts.sex === 'female' ? 1.02 : 1.12, 1, 0.82);
     chest.castShadow = true;
     this.torso.add(chest);
-    const belt = new THREE.Mesh(boxGeo(0.3, 0.07, 0.23), matFor('#3a3128'));
+    const belt = new THREE.Mesh(boxGeo(0.3, 0.07, 0.23), matFor(opts.isPlayer ? '#f5d278' : '#3a3128'));
     belt.position.y = 0.04;
     this.torso.add(belt);
 
@@ -83,11 +102,23 @@ export class CharacterRig {
     skull.scale.set(1, 1.06, 0.94);
     skull.castShadow = true;
     this.head.add(skull);
-    const hairCap = new THREE.Mesh(sphereGeo(0.162, 10, 8, ), hairMat);
+    const hairCap = new THREE.Mesh(sphereGeo(0.162, 10, 8), hairMat);
     hairCap.position.y = 0.245;
     hairCap.scale.set(1.03, 0.62, 0.99);
     hairCap.castShadow = true;
     this.head.add(hairCap);
+    this.hairMesh = hairCap;
+
+    if (opts.isPlayer) {
+      const marker = new THREE.Mesh(
+        coneGeo(0.1, 0.22, 6),
+        matFor('#ffd36e', { emissive: '#f5b544', emissiveIntensity: 0.7 }),
+      );
+      marker.rotation.x = Math.PI;
+      marker.position.set(0, 0.56, 0);
+      this.head.add(marker);
+    }
+
     const nose = new THREE.Mesh(coneGeo(0.028, 0.06, 5), skinMat);
     nose.rotation.x = Math.PI / 2;
     nose.position.set(0, 0.19, 0.152);
@@ -155,12 +186,18 @@ export class CharacterRig {
     this.torso.add(this.crate);
 
     // small satchel for visual variety
-    if (h % 3 === 0) {
-      const bag = new THREE.Mesh(boxGeo(0.2, 0.22, 0.1), matFor('#7a5a3a'));
+    if (h % 3 === 0 || opts.lifeStage === 'child' || opts.lifeStage === 'teen') {
+      const bag = new THREE.Mesh(boxGeo(0.2, 0.22, 0.1), matFor(opts.lifeStage === 'child' ? '#4f7fa8' : '#7a5a3a'));
       bag.position.set(-0.2, 0.26, -0.16);
       bag.rotation.z = 0.2;
       this.torso.add(bag);
       this.bag = bag;
+    }
+  }
+
+  setElderHair(elder: boolean): void {
+    if (elder) {
+      this.hairMesh.material = matFor('#cfd3da', { roughness: 0.95, flat: true });
     }
   }
 

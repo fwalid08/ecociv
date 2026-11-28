@@ -115,8 +115,13 @@ export class SimulationEngine {
           logEvent(w, `${b.name} di ${city.name} selesai dibangun.`, 'good');
           syncBuildingsCapacity(city);
           const owner = w.companies[b.ownerId];
-          if (owner && owner.sector === 'construction' && (b.type === 'house' || b.type === 'house_mid' || b.type === 'house_high')) {
+          if (owner && owner.sector === 'construction' && !b.reservedHouseholdId && (b.type === 'house' || b.type === 'house_mid' || b.type === 'house_high')) {
             listHouseForSale(w, city, b.id);
+          }
+          if (!b.reservedHouseholdId) {
+            for (const ctr of city.contracts) {
+              if (ctr.status === 'active' && ctr.buildingId === b.id) ctr.status = 'done';
+            }
           }
         }
       }

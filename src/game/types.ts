@@ -1,5 +1,7 @@
 export type CityId = 'greenfield' | 'ironvale' | 'porttown';
 export type OwnerKind = 'player' | 'ai';
+export type PlayMode = 'entrepreneur' | 'government';
+export type EntrepreneurTier = 'zero' | 'starter' | 'tycoon';
 
 export type Sex = 'male' | 'female';
 export type LifeStage = 'baby' | 'child' | 'teen' | 'adult' | 'elder';
@@ -29,7 +31,7 @@ export type TravelPurpose =
   | 'report';
 export type CommuteMode = 'walk' | 'car' | 'bus';
 export type ComplaintKind = 'food' | 'goods' | 'housing' | 'jobs' | 'school' | 'safety';
-export type CityVehicleKind = 'car' | 'bus';
+export type CityVehicleKind = 'car' | 'bus' | 'van' | 'truck';
 
 export type ProductId =
   | 'wheat'
@@ -50,8 +52,14 @@ export type BuildingType =
   | 'house'
   | 'house_mid'
   | 'house_high'
+  | 'apartment'
   | 'school'
   | 'university'
+  | 'hospital'
+  | 'police'
+  | 'fire_station'
+  | 'military'
+  | 'power_substation'
   | 'farm'
   | 'ranch'
   | 'mill'
@@ -121,6 +129,10 @@ export interface Citizen {
   name: string;
   /** first name + family name; familyName is the nasab */
   familyName: string;
+  /** lineage label such as "bin Adi Pratama" preserved across generations */
+  nasab: string;
+  fatherName?: string;
+  motherName?: string;
   sex: Sex;
   age: number;
   lifeStage: LifeStage;
@@ -135,6 +147,8 @@ export interface Citizen {
   retired: boolean;
   maritalStatus: MaritalStatus;
   spouseId: string | null;
+  courtingPartnerId?: string | null;
+  courtingDays?: number;
   parentIds: string[];
   childrenIds: string[];
   birthDay: number;
@@ -157,6 +171,9 @@ export interface Citizen {
   arrivalDay: number;
   pregnancyDueDay: number | null;
   lastComplaintDay: number;
+  isPlayerCharacter?: boolean;
+  idNumber?: string;
+  idVerified?: boolean;
 }
 
 export interface Household {
@@ -175,9 +192,14 @@ export interface CityVehicle {
   id: string;
   cityId: CityId;
   kind: CityVehicleKind;
-  /** household id, or 'city' for public buses */
+  /** household id, or 'city' for public buses / service vehicles */
   ownerId: string;
   homeBuildingId: string | null;
+  driverCitizenId?: string | null;
+  purpose?: TravelPurpose | 'parked' | 'transit';
+  destinationBuildingId?: string | null;
+  passengerIds?: string[];
+  statusLabel?: string;
   color: string;
   plate: string;
   label: string;
@@ -214,9 +236,12 @@ export interface PublicContract {
   kind: 'housing' | 'school' | 'jobs' | 'food' | 'goods' | 'safety';
   contractorId: string;
   budget: number;
-  status: 'active' | 'done';
+  status: 'open' | 'active' | 'done';
   day: number;
   note: string;
+  buildingType?: BuildingType;
+  targetHouseholdId?: string | null;
+  buildingId?: string | null;
 }
 
 export interface Building {
@@ -263,10 +288,24 @@ export interface Company {
 }
 
 export type CellKind = 'grass' | 'road' | 'sidewalk' | 'water' | 'plaza';
+export type RoadKind = 'dirt' | 'asphalt' | 'freight' | 'overpass';
+export type GroundRoadKind = 'dirt' | 'asphalt' | 'freight';
+
+export interface OverpassSpec {
+  axis: 'x' | 'z';
+  /** Grid coordinate perpendicular to travel (row gz if axis==='x', col gx if axis==='z') */
+  pos: number;
+  /** Start and end grid indices inclusive along the travel axis */
+  start: number;
+  end: number;
+}
 
 export interface CityLayout {
   roadsX: number[];
   roadsZ: number[];
+  roadsXKinds?: Record<number, GroundRoadKind>;
+  roadsZKinds?: Record<number, GroundRoadKind>;
+  overpass?: OverpassSpec | null;
   water: Array<{ gx: number; gz: number }>;
   plaza: Array<{ gx: number; gz: number }>;
   theme: {
@@ -283,6 +322,47 @@ export interface CityLayout {
   riverLabel?: string;
   /** random seed offset for environment decoration */
   seed: number;
+}
+
+export type PermitPolicyMode = 'auto' | 'review';
+export type ImmigrationPolicyMode = 'open' | 'review' | 'closed';
+export type PermitKind = 'building' | 'business' | 'identity' | 'residence';
+
+export interface CityPolicies {
+  buildingPermit: PermitPolicyMode;
+  businessPermit: PermitPolicyMode;
+  identityPolicy: PermitPolicyMode;
+  immigrationPolicy: ImmigrationPolicyMode;
+  allowIndustrialNearHomes: boolean;
+  restrictedZones: string[];
+}
+
+export interface PermitRequest {
+  id: string;
+  cityId: CityId;
+  kind: PermitKind;
+  applicantName: string;
+  applicantId?: string;
+  title: string;
+  detail: string;
+  day: number;
+  status: 'pending' | 'approved' | 'rejected';
+  buildingType?: BuildingType;
+  gx?: number;
+  gz?: number;
+  zoneId?: string;
+  zoneName?: string;
+  roadKind?: RoadKind;
+  ownerId?: string;
+  companyName?: string;
+  sector?: Company['sector'];
+  capital?: number;
+  citizenAge?: number;
+  citizenSex?: Sex;
+  citizenEducation?: EducationLevel;
+  citizenSavings?: number;
+  householdFamily?: string;
+  decisionNote?: string;
 }
 
 export interface CityState {
@@ -324,6 +404,8 @@ export interface CityState {
   deathsToday: number;
   marriagesToday: number;
   graveyard: number;
+  policies: CityPolicies;
+  permits: PermitRequest[];
 }
 
 export interface Shipment {
@@ -354,6 +436,10 @@ export interface Loan {
 
 export interface PlayerState {
   name: string;
+  mode: PlayMode;
+  startTier: EntrepreneurTier;
+  citizenId: string | null;
+  cityId: CityId;
   cash: number;
   companyId: string;
   activeCompanyId: string;

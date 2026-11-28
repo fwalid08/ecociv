@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterRig } from '../rendering/CharacterFactory';
+import { CharacterRig, type CharacterVisualOpts } from '../rendering/CharacterFactory';
 import { FollowPath, dampAngle } from '../rendering/FollowPath';
 import { CharacterAnimator, type CharacterMode, type WorkStyle } from './CharacterAnimator';
 
@@ -20,9 +20,9 @@ export class CitizenActor {
   private heading = 0;
   private carrying = false;
 
-  constructor(id: string) {
+  constructor(id: string, opts?: CharacterVisualOpts) {
     this.id = id;
-    this.rig = new CharacterRig(id);
+    this.rig = new CharacterRig(id, opts);
     this.rig.root.userData.pick = { kind: 'citizen', id };
     this.rig.root.position.y = 0.2;
   }

@@ -14,8 +14,6 @@ export interface LaneRoute {
   closed: boolean;
 }
 
-const EPS = 0.02;
-
 function dir(a: Vec2, b: Vec2): Vec2 {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
@@ -37,13 +35,13 @@ function distance(a: Vec2, b: Vec2): number {
 }
 
 function sameDirection(a: Vec2, b: Vec2): boolean {
-  return Math.abs(a.x - b.x) < 0.01 && Math.abs(a.z - b.z) < 0.01;
+  return a.x * b.x + a.z * b.z > 0.995;
 }
 
 /**
- * Builds a lane-following polyline for a sequence of intersection nodes.
- * Vehicles curve through the intersection; pedestrians round the outside
- * corner, keeping them on the sidewalk / zebra area.
+ * Builds a C1 tangent-continuous lane-following polyline for a sequence of intersection nodes.
+ * Vehicles curve smoothly through intersections along right-hand lanes; pedestrians round
+ * the outside sidewalk corner cleanly.
  */
 export function buildLaneRoute(
   nodes: Vec2[],
@@ -86,31 +84,69 @@ export function buildLaneRoute(
       continue;
     }
 
+    const dPrev = distance(prev, b);
+    const dNext = distance(b, next);
     const din = dir(prev, b);
     const dout = dir(b, next);
-    const a = add(b, right(din), offset);
-    const c = add(b, right(dout), offset);
-    nodePointIndex[i] = push(a);
+    const pIn = add(b, right(din), offset);
+    const pOut = add(b, right(dout), offset);
 
-    if (sameDirection(din, dout)) continue;
+    if (dPrev < 0.08 || dNext < 0.08 || sameDirection(din, dout)) {
+      nodePointIndex[i] = push(pIn);
+      continue;
+    }
 
-    const control =
-      corner === 'center'
-        ? { x: b.x, z: b.z }
-        : add(add(b, right(din), offset), right(dout), offset);
+    const dot = din.x * dout.x + din.z * dout.z;
+    if (dot < -0.92) {
+      // Smooth rounded turnaround bulb if a route reverses along a street
+      const apex = add(b, din, Math.max(0.5, Math.abs(offset) * 0.85));
+      nodePointIndex[i] = push(pIn);
+      const steps = 6;
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const mt = 1 - t;
+        push({
+          x: mt * mt * pIn.x + 2 * mt * t * apex.x + t * t * pOut.x,
+          z: mt * mt * pIn.z + 2 * mt * t * apex.z + t * t * pOut.z,
+        });
+      }
+      continue;
+    }
 
-    const steps = 7;
+    const det = din.x * dout.z - din.z * dout.x;
+    const cornerCtrl =
+      Math.abs(det) > 0.02
+        ? (() => {
+            const diffX = pOut.x - pIn.x;
+            const diffZ = pOut.z - pIn.z;
+            const t = (diffX * dout.z - diffZ * dout.x) / det;
+            return { x: pIn.x + din.x * t, z: pIn.z + din.z * t };
+          })()
+        : corner === 'center'
+          ? { x: b.x, z: b.z }
+          : add(pIn, right(dout), offset);
+
+    const maxR = corner === 'center' ? 1.55 : 0.9;
+    const r = Math.max(0.25, Math.min(maxR, Math.min(dPrev, dNext) * 0.42 - Math.abs(offset) * 0.65));
+    const entryPt = add(cornerCtrl, din, -r);
+    const exitPt = add(cornerCtrl, dout, r);
+
+    push(entryPt);
+    const steps = 9;
+    let midIdx = pts.length - 1;
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       const mt = 1 - t;
-      push({
-        x: mt * mt * a.x + 2 * mt * t * control.x + t * t * c.x,
-        z: mt * mt * a.z + 2 * mt * t * control.z + t * t * c.z,
+      const idx = push({
+        x: mt * mt * entryPt.x + 2 * mt * t * cornerCtrl.x + t * t * exitPt.x,
+        z: mt * mt * entryPt.z + 2 * mt * t * cornerCtrl.z + t * t * exitPt.z,
       });
+      if (s === Math.ceil(steps / 2)) midIdx = idx;
     }
+    nodePointIndex[i] = midIdx;
   }
 
-  // cumulative lengths, including the closing segment for loops
+  // Cumulative lengths, including the closing segment for loops
   const cum: number[] = [0];
   for (let i = 1; i < pts.length; i++) {
     cum[i] = cum[i - 1] + distance(pts[i - 1], pts[i]);

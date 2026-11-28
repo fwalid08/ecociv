@@ -25,10 +25,12 @@ export class VehicleActor {
   kind: VehicleKind;
   label: string;
   cruiseSpeed: number;
-  /** cap applied by the traffic manager (car ahead, pedestrian) */
+  /** cap applied by the traffic manager (car ahead, yielding, pedestrian) */
   speedCap = Infinity;
   oneShot = false;
+  offMapLoop = false;
   shipmentId?: string;
+  parked = false;
 
   private points: Vec2[];
   private cum: number[] = [];
@@ -37,10 +39,12 @@ export class VehicleActor {
   private distance = 0;
   private speed: number;
   private heading = 0;
+  private pitch = 0;
   private lastDistance = 0;
   private stops: LaneStop[] = [];
   private signalAt: ((nodeId: string, axis: TrafficAxis) => SignalState) | null = null;
   private blockedAt: ((nodeId: string) => boolean) | null = null;
+  private heightAt: ((x: number, z: number) => number) | null = null;
   private tmp = new THREE.Vector3();
   private tmpTan = new THREE.Vector3();
 
@@ -48,18 +52,28 @@ export class VehicleActor {
     id: string,
     rig: VehicleRig,
     lane: LaneRoute,
-    opts: { label: string; cruiseSpeed?: number; startAt?: number; shipmentId?: string; oneShot?: boolean } = { label: 'Kendaraan' },
+    opts: {
+      label: string;
+      cruiseSpeed?: number;
+      startAt?: number;
+      shipmentId?: string;
+      oneShot?: boolean;
+      offMapLoop?: boolean;
+      parked?: boolean;
+    } = { label: 'Kendaraan' },
   ) {
     this.id = id;
     this.rig = rig;
     this.kind = rig.kind;
     this.label = opts.label;
-    this.cruiseSpeed = opts.cruiseSpeed ?? (rig.kind === 'truck' ? 3.8 : rig.kind === 'van' ? 4.6 : 5.4);
+    this.cruiseSpeed = opts.cruiseSpeed ?? (rig.kind === 'truck' ? 3.8 : rig.kind === 'bus' ? 4.2 : rig.kind === 'van' ? 4.6 : 5.4);
     this.speed = this.cruiseSpeed;
     this.oneShot = opts.oneShot ?? false;
+    this.offMapLoop = opts.offMapLoop ?? false;
     this.shipmentId = opts.shipmentId;
+    this.parked = opts.parked ?? false;
     this.points = lane.points.length >= 2 ? lane.points : [{ x: 0, z: 0 }, { x: 0.1, z: 0 }];
-    this.closed = lane.closed && !this.oneShot;
+    this.closed = lane.closed && !this.oneShot && !this.offMapLoop;
     this.buildCumulative();
     this.distance = (opts.startAt ?? Math.random()) * this.length;
     if (this.closed) this.distance %= this.length;
@@ -84,6 +98,38 @@ export class VehicleActor {
     this.length = Math.max(0.001, len);
   }
 
+  setRoute(lane: LaneRoute, stops: LaneStop[] = [], oneShot = true, preserveHeading = false): void {
+    this.points = lane.points.length >= 2 ? lane.points : [{ x: 0, z: 0 }, { x: 0.1, z: 0 }];
+    this.oneShot = oneShot;
+    this.offMapLoop = false;
+    this.closed = lane.closed && !oneShot;
+    this.parked = false;
+    this.stops = stops;
+    this.buildCumulative();
+    this.distance = 0;
+    this.lastDistance = 0;
+    this.speed = 0;
+    if (!preserveHeading) {
+      this.applyTransform(0);
+    } else {
+      const { pos } = this.sample(0);
+      const y = this.heightAt ? this.heightAt(pos.x, pos.z) : 0.1;
+      this.rig.group.position.set(pos.x, y, pos.z);
+    }
+  }
+
+  parkAt(x: number, z: number, heading: number): void {
+    this.parked = true;
+    this.speed = 0;
+    this.heading = heading;
+    this.pitch = 0;
+    this.rig.group.position.set(x, 0.1, z);
+    this.rig.group.rotation.y = heading;
+    this.rig.group.rotation.z = 0;
+    this.rig.body.position.y = 0;
+    this.rig.body.rotation.z = 0;
+  }
+
   setLaneStops(stops: LaneStop[]): void {
     this.stops = stops;
   }
@@ -94,6 +140,11 @@ export class VehicleActor {
 
   setPedestrianProvider(fn: (nodeId: string) => boolean): void {
     this.blockedAt = fn;
+  }
+
+  setHeightProvider(fn: ((x: number, z: number) => number) | null): void {
+    this.heightAt = fn;
+    this.applyTransform(0);
   }
 
   private sample(d: number): Sample {
@@ -113,7 +164,6 @@ export class VehicleActor {
     let segStart: number;
     let segLen: number;
     if (this.closed && i >= lastIdx) {
-      // closing segment from the last point back to the first
       a = this.points[lastIdx];
       b = this.points[0];
       segStart = this.cum[lastIdx];
@@ -140,17 +190,28 @@ export class VehicleActor {
 
   private applyTransform(dt: number): void {
     const { pos, tangent } = this.sample(this.distance);
-    this.rig.group.position.set(pos.x, 0.1, pos.z);
+    const y = this.heightAt ? this.heightAt(pos.x, pos.z) : 0.1;
+    this.rig.group.position.set(pos.x, y, pos.z);
     const targetHeading = Math.atan2(-tangent.z, tangent.x);
-    this.heading = dt > 0 ? dampAngle(this.heading, targetHeading, 7, dt) : targetHeading;
+    this.heading = dt > 0 ? dampAngle(this.heading, targetHeading, 10, dt) : targetHeading;
     this.rig.group.rotation.y = this.heading;
-    const bob = Math.sin(this.distance * 2.3) * 0.006 * Math.min(1, this.speed / 4);
+    if (this.heightAt) {
+      const yAhead = this.heightAt(pos.x + tangent.x * 0.7, pos.z + tangent.z * 0.7);
+      const yBehind = this.heightAt(pos.x - tangent.x * 0.7, pos.z - tangent.z * 0.7);
+      const targetPitch = Math.atan2(yAhead - yBehind, 1.4);
+      this.pitch = dt > 0 ? damp(this.pitch, targetPitch, 9, dt) : targetPitch;
+      this.rig.group.rotation.z = this.pitch;
+    } else {
+      this.pitch = 0;
+      this.rig.group.rotation.z = 0;
+    }
+    const bob = Math.sin(this.distance * 2.1) * 0.005 * Math.min(1, this.speed / 4);
     this.rig.body.position.y = bob;
-    this.rig.body.rotation.z = Math.sin(this.distance * 1.7) * 0.01 * Math.min(1, this.speed / 4);
+    this.rig.body.rotation.z = Math.sin(this.distance * 1.5) * 0.008 * Math.min(1, this.speed / 4);
   }
 
   update(dt: number): void {
-    if (dt <= 0) return;
+    if (dt <= 0 || this.parked) return;
 
     let targetSpeed = this.cruiseSpeed;
     let nearestGap = Infinity;
@@ -160,9 +221,7 @@ export class VehicleActor {
       const gap = this.closed
         ? forwardDistance(this.distance, stop.d, this.length)
         : stop.d - this.distance;
-      if (gap < -0.6) continue;
-      if (this.closed && gap > 18) continue;
-      if (!this.closed && gap > 18) continue;
+      if (gap < -0.5 || gap > 18) continue;
       if (gap >= nearestGap) continue;
 
       nearestGap = gap;
@@ -171,31 +230,38 @@ export class VehicleActor {
       mustStop = state === 'red' || pedestrian || (state === 'yellow' && gap > 3.2);
     }
 
-    if (nearestGap < 11) {
-      if (mustStop) {
-        // approach the stop line smoothly and never roll through it
-        targetSpeed = Math.min(targetSpeed, Math.max(0, (nearestGap - 0.55) * 1.25));
-      } else if (nearestGap < 4) {
-        targetSpeed = Math.min(targetSpeed, this.cruiseSpeed);
-      }
+    if (nearestGap < 11 && mustStop) {
+      targetSpeed = Math.min(targetSpeed, Math.max(0, (nearestGap - 0.55) * 1.25));
     }
 
     if (this.oneShot) {
       const remaining = this.length - this.distance;
-      targetSpeed = Math.min(targetSpeed, Math.max(0, remaining * 0.7));
+      if (remaining < 4.5) {
+        // Decelerate smoothly down to a gentle pull-in creep so the vehicle finishes cleanly without stalling
+        targetSpeed = Math.min(targetSpeed, Math.max(0.7, remaining * 1.15));
+      }
     }
 
     targetSpeed = Math.min(targetSpeed, this.speedCap);
     this.speedCap = Infinity;
-    this.speed = damp(this.speed, targetSpeed, targetSpeed < this.speed ? 5.2 : 2.1, dt);
-    if (this.speed < 0.08) this.speed = 0;
+    this.speed = damp(this.speed, targetSpeed, targetSpeed < this.speed ? 5.6 : 2.3, dt);
+    if (this.speed < 0.06 && targetSpeed < 0.06) this.speed = 0;
 
     let step = this.speed * dt;
     if (mustStop && nearestGap < 12) {
       const allowed = Math.max(0, nearestGap - 0.45);
       if (step > allowed) step = allowed;
     }
-    if (this.oneShot) {
+
+    if (this.offMapLoop) {
+      this.distance += step;
+      if (this.distance >= this.length) {
+        this.distance %= this.length;
+        this.lastDistance = this.distance;
+        this.applyTransform(0);
+        return;
+      }
+    } else if (this.oneShot) {
       this.distance = Math.min(this.length, this.distance + step);
     } else if (this.closed) {
       this.distance = (this.distance + step) % this.length;
@@ -212,33 +278,6 @@ export class VehicleActor {
     this.applyTransform(dt);
   }
 
-  /** Shift backwards along the lane, used by the traffic manager to stop overlap. */
-  retreat(amount: number): boolean {
-    if (amount <= 0) return false;
-    const before = this.distance;
-    if (this.closed) {
-      this.distance = (this.distance - amount + this.length) % this.length;
-    } else {
-      this.distance = Math.max(0, this.distance - amount);
-    }
-    const moved = Math.abs(this.distance - before) > 0.001;
-    this.lastDistance = this.distance;
-    this.applyTransform(0);
-    return moved;
-  }
-
-  /** Shift forwards along the lane; used to unpin vehicles spawned on top of each other. */
-  advance(amount: number): void {
-    if (amount <= 0) return;
-    if (this.closed) {
-      this.distance = (this.distance + amount) % this.length;
-    } else {
-      this.distance = Math.min(this.length, this.distance + amount);
-    }
-    this.lastDistance = this.distance;
-    this.applyTransform(0);
-  }
-
   dispose(): void {
     this.rig.group.removeFromParent();
   }
@@ -252,7 +291,7 @@ export class VehicleActor {
   }
 
   get progress(): number {
-    return this.closed ? this.distance / this.length : this.distance / this.length;
+    return this.length > 0 ? this.distance / this.length : 1;
   }
 
   get forward(): { x: number; z: number } {

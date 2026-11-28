@@ -122,6 +122,69 @@ export function isCellFree(
   return footprintCells(type, gx, gz).every((c) => !occupied.has(`${c.gx},${c.gz}`));
 }
 
+export type ZoneId = 'center' | 'north' | 'south' | 'west' | 'east';
+
+export const CITY_ZONES: Array<{ id: ZoneId; label: string }> = [
+  { id: 'center', label: 'Pusat Kota' },
+  { id: 'north', label: 'Blok Utara' },
+  { id: 'south', label: 'Blok Selatan' },
+  { id: 'west', label: 'Blok Barat' },
+  { id: 'east', label: 'Blok Timur' },
+];
+
+export function zoneOfCell(gx: number, gz: number): { id: ZoneId; label: string } {
+  if (gx >= 5 && gx <= 10 && gz >= 5 && gz <= 10) return { id: 'center', label: 'Pusat Kota' };
+  if (gz < 5) return { id: 'north', label: 'Blok Utara' };
+  if (gz > 10) return { id: 'south', label: 'Blok Selatan' };
+  if (gx < 5) return { id: 'west', label: 'Blok Barat' };
+  return { id: 'east', label: 'Blok Timur' };
+}
+
+export function roadKindAt(layout: CityLayout, gx: number, gz: number): 'dirt' | 'asphalt' | 'freight' | null {
+  const onX = layout.roadsX.includes(gx);
+  const onZ = layout.roadsZ.includes(gz);
+  if (!onX && !onZ) return null;
+  const kx = onX ? (layout.roadsXKinds?.[gx] ?? 'asphalt') : null;
+  const kz = onZ ? (layout.roadsZKinds?.[gz] ?? 'asphalt') : null;
+  if (kx === 'freight' || kz === 'freight') return 'freight';
+  if (kx === 'asphalt' || kz === 'asphalt') return 'asphalt';
+  return kx ?? kz ?? 'asphalt';
+}
+
+export function isOnOverpass(layout: CityLayout, gx: number, gz: number): boolean {
+  const op = layout.overpass;
+  if (!op) return false;
+  if (op.axis === 'x') return gz === op.pos && gx >= op.start && gx <= op.end;
+  return gx === op.pos && gz >= op.start && gz <= op.end;
+}
+
+export function adjacentRoadKind(
+  city: { layout: CityLayout; grid: CellKind[][] },
+  gx: number,
+  gz: number,
+  type: BuildingType = 'house',
+): 'dirt' | 'asphalt' | 'freight' | 'overpass' | null {
+  const shape = footprintCells(type, gx, gz);
+  const self = new Set(shape.map((c) => `${c.gx},${c.gz}`));
+  const found: Array<'dirt' | 'asphalt' | 'freight' | 'overpass'> = [];
+  for (const c of shape) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = c.gx + dx;
+      const nz = c.gz + dz;
+      if (self.has(`${nx},${nz}`)) continue;
+      if (isRoad(city, nx, nz)) {
+        if (isOnOverpass(city.layout, nx, nz)) found.push('overpass');
+        const k = roadKindAt(city.layout, nx, nz);
+        if (k) found.push(k);
+      }
+    }
+  }
+  if (found.includes('freight')) return 'freight';
+  if (found.includes('overpass')) return 'overpass';
+  if (found.includes('asphalt')) return 'asphalt';
+  return found[0] ?? null;
+}
+
 export function placementError(
   city: { grid: CellKind[][]; buildings: Record<string, { gx: number; gz: number; type: BuildingType }> },
   gx: number,
@@ -152,6 +215,7 @@ export interface RoadNode {
 interface Edge {
   to: string;
   dist: number;
+  kind: 'dirt' | 'asphalt' | 'freight';
 }
 
 export class RoadNetwork {
@@ -170,18 +234,20 @@ export class RoadNetwork {
         this.adj.set(id, []);
       }
     }
-    const connect = (a: RoadNode, b: RoadNode) => {
+    const connect = (a: RoadNode, b: RoadNode, kind: 'dirt' | 'asphalt' | 'freight') => {
       const dist = Math.hypot(a.x - b.x, a.z - b.z);
-      this.adj.get(a.id)!.push({ to: b.id, dist });
-      this.adj.get(b.id)!.push({ to: a.id, dist });
+      this.adj.get(a.id)!.push({ to: b.id, dist, kind });
+      this.adj.get(b.id)!.push({ to: a.id, dist, kind });
     };
     for (const gx of layout.roadsX) {
+      const kind = layout.roadsXKinds?.[gx] ?? 'asphalt';
       const col = this.nodes.filter((n) => n.gx === gx).sort((a, b) => a.gz - b.gz);
-      for (let i = 1; i < col.length; i++) connect(col[i - 1], col[i]);
+      for (let i = 1; i < col.length; i++) connect(col[i - 1], col[i], kind);
     }
     for (const gz of layout.roadsZ) {
+      const kind = layout.roadsZKinds?.[gz] ?? 'asphalt';
       const row = this.nodes.filter((n) => n.gz === gz).sort((a, b) => a.gx - b.gx);
-      for (let i = 1; i < row.length; i++) connect(row[i - 1], row[i]);
+      for (let i = 1; i < row.length; i++) connect(row[i - 1], row[i], kind);
     }
   }
 
@@ -198,7 +264,11 @@ export class RoadNetwork {
     return best;
   }
 
-  pathBetweenNodes(startId: string, endId: string): string[] {
+  pathBetweenNodes(
+    startId: string,
+    endId: string,
+    mode: 'standard' | 'passenger' | 'freight' = 'standard',
+  ): string[] {
     const dist = new Map<string, number>();
     const prev = new Map<string, string | null>();
     const visited = new Set<string>();
@@ -220,7 +290,13 @@ export class RoadNetwork {
       visited.add(cur);
       if (cur === endId) break;
       for (const e of this.adj.get(cur) ?? []) {
-        const nd = best + e.dist;
+        const mult =
+          mode === 'freight'
+            ? (e.kind === 'freight' ? 0.35 : e.kind === 'asphalt' ? 1.6 : 5.5)
+            : mode === 'passenger'
+              ? (e.kind === 'asphalt' ? 0.75 : e.kind === 'freight' ? 2.8 : 2.2)
+              : (e.kind === 'asphalt' ? 0.95 : e.kind === 'freight' ? 1.15 : 1.35);
+        const nd = best + e.dist * mult;
         if (nd < (dist.get(e.to) ?? Infinity)) {
           dist.set(e.to, nd);
           prev.set(e.to, cur);
@@ -236,10 +312,14 @@ export class RoadNetwork {
     return out.reverse();
   }
 
-  routePoints(from: { x: number; z: number }, to: { x: number; z: number }): Array<{ x: number; z: number }> {
+  routePoints(
+    from: { x: number; z: number },
+    to: { x: number; z: number },
+    mode: 'standard' | 'passenger' | 'freight' = 'standard',
+  ): Array<{ x: number; z: number }> {
     const a = this.nearestNode(from.x, from.z);
     const b = this.nearestNode(to.x, to.z);
-    const nodeIds = this.pathBetweenNodes(a.id, b.id);
+    const nodeIds = this.pathBetweenNodes(a.id, b.id, mode);
     const pts: Array<{ x: number; z: number }> = [{ x: from.x, z: from.z }];
     for (const id of nodeIds) {
       const n = this.byId.get(id)!;

@@ -32,3 +32,13 @@ export function formatQty(value: number): string {
 export function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
+
+export function formatAge(age: number, withUnit = true): string {
+  if (!Number.isFinite(age) || age < 0) return withUnit ? '0 thn' : '0';
+  if (age < 1) {
+    const months = Math.max(1, Math.round(age * 12));
+    return withUnit ? `${months} bln` : `${months}b`;
+  }
+  const yrs = Math.floor(age);
+  return withUnit ? `${yrs} thn` : `${yrs}`;
+}

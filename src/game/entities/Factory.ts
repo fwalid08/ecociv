@@ -191,6 +191,15 @@ export function createCity(
     deathsToday: 0,
     marriagesToday: 0,
     graveyard: 0,
+    policies: {
+      buildingPermit: 'auto',
+      businessPermit: 'auto',
+      identityPolicy: 'auto',
+      immigrationPolicy: 'open',
+      allowIndustrialNearHomes: true,
+      restrictedZones: [],
+    },
+    permits: [],
   };
 }
 
@@ -220,12 +229,18 @@ export function createCompany(
 export interface CitizenOptions {
   sex?: Sex;
   age?: number;
+  name?: string;
   familyName?: string;
+  nasab?: string;
+  fatherName?: string;
+  motherName?: string;
   householdId?: string;
   homeId?: string | null;
   education?: Citizen['education'];
   parentIds?: string[];
   birthDay?: number;
+  isPlayerCharacter?: boolean;
+  idVerified?: boolean;
 }
 
 export function createCitizen(
@@ -241,10 +256,18 @@ export function createCitizen(
   const adult = age >= 18;
   const student = age >= 6 && age < 23 && education !== 'none';
   const retired = age >= 60;
+  const fatherName = opts.fatherName ?? `Tetua ${familyName}`;
+  const nasab = opts.nasab ?? `${sex === 'male' ? 'bin' : 'binti'} ${fatherName}`;
+  const id = uid('c');
+  const idVerified = opts.idVerified ?? age >= 17;
+  const code = cityId === 'greenfield' ? 'GF' : cityId === 'ironvale' ? 'IV' : 'PT';
   return {
-    id: uid('c'),
-    name: randomCitizenName(rand, sex, familyName),
+    id,
+    name: opts.name ?? randomCitizenName(rand, sex, familyName),
     familyName,
+    nasab,
+    fatherName,
+    motherName: opts.motherName,
     sex,
     age,
     lifeStage: lifeStageOf(age),
@@ -259,6 +282,8 @@ export function createCitizen(
     retired,
     maritalStatus: 'single',
     spouseId: null,
+    courtingPartnerId: null,
+    courtingDays: 0,
     parentIds: opts.parentIds ? [...opts.parentIds] : [],
     childrenIds: [],
     birthDay: opts.birthDay ?? day - age * 3,
@@ -280,6 +305,9 @@ export function createCitizen(
     arrivalDay: day,
     pregnancyDueDay: null,
     lastComplaintDay: -999,
+    isPlayerCharacter: opts.isPlayerCharacter ?? false,
+    idVerified,
+    idNumber: idVerified ? `KTP-${code}-${id.replace(/[^a-zA-Z0-9]/g, '').slice(-5).toUpperCase()}` : undefined,
   };
 }
 
@@ -305,15 +333,22 @@ export function createCityVehicle(
   label: string,
   color: string,
   value: number,
+  driverCitizenId: string | null = null,
 ): CityVehicle {
+  const plateTag = kind === 'bus' ? 'BUS' : kind === 'truck' ? 'TRK' : kind === 'van' ? 'VAN' : 'CAR';
   return {
     id: uid('veh'),
     cityId,
     kind,
     ownerId,
     homeBuildingId,
+    driverCitizenId,
+    purpose: kind === 'bus' ? 'transit' : 'parked',
+    destinationBuildingId: homeBuildingId,
+    passengerIds: [],
+    statusLabel: kind === 'bus' ? 'Melayani rute bus kota' : 'Terparkir di rumah',
     color,
-    plate: `EC ${Math.floor(1000 + Math.random() * 9000)} ${kind === 'bus' ? 'BUS' : 'CAR'}`,
+    plate: `EC ${Math.floor(1000 + Math.random() * 9000)} ${plateTag}`,
     label,
     value,
     trips: 0,

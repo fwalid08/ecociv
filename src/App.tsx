@@ -7,6 +7,23 @@ export default function App() {
   const screen = useGameStore((s) => s.screen);
 
   useEffect(() => {
+    document.body.dataset.state = screen === 'game' ? 'playing' : 'title';
+  }, [screen]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const auto = params.get('autostart');
+    if (auto && useGameStore.getState().screen === 'menu') {
+      const gov = auto === 'gov' || auto === 'government';
+      useGameStore.getState().newGame(
+        gov ? 'Wali Kota' : 'Wira Adhitama',
+        gov ? 'Pemerintah Kota' : 'Nordwind Holdings',
+        { mode: gov ? 'government' : 'entrepreneur', tier: 'starter', cityId: 'greenfield' },
+      );
+    }
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (screen !== 'game') return;
       const el = e.target as HTMLElement | null;

@@ -5,6 +5,7 @@ import { BUILDINGS, isHouse } from '../data/buildings';
 import { COMPLAINT_COST, HOUSE_PRICE_MARGIN, SOCIAL_HOUSE_DISCOUNT } from '../data/socialConfig';
 import { addStock, createBuilding, createCompany, findPlacement } from '../entities/Factory';
 import { logEvent } from './helpers';
+import { generateDailyPermits } from './permits';
 
 export function setTaxRate(city: CityState, kind: 'residential' | 'business', value: number): void {
   const v = Math.max(0, Math.min(0.4, value));
@@ -65,6 +66,94 @@ function payContractor(world: WorldState, city: CityState, contractorId: string,
   contractor.revenueTotal += amount;
 }
 
+function createOpenTender(
+  world: WorldState,
+  city: CityState,
+  type: BuildingType,
+  kind: PublicContract['kind'],
+  budget: number,
+  note: string,
+  reservedHouseholdId?: string,
+): PublicContract {
+  const contract: PublicContract = {
+    id: `ctr_${city.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    cityId: city.id,
+    kind,
+    contractorId: '',
+    budget,
+    status: 'open',
+    day: Math.floor(world.time / 24) + 1,
+    note,
+    buildingType: type,
+    targetHouseholdId: reservedHouseholdId ?? null,
+    buildingId: null,
+  };
+  city.contracts.push(contract);
+  if (city.contracts.length > 40) city.contracts.splice(0, city.contracts.length - 40);
+  logEvent(
+    world,
+    `Tender proyek ${kind} dibuka di ${city.name}: ${note} (nilai $${Math.round(budget).toLocaleString('id-ID')}).`,
+    'info',
+  );
+  return contract;
+}
+
+export function acceptTender(
+  world: WorldState,
+  city: CityState,
+  contractId: string,
+  companyId: string,
+): { ok: boolean; error?: string } {
+  const contract = city.contracts.find((c) => c.id === contractId);
+  if (!contract || contract.status !== 'open') {
+    return { ok: false, error: 'Tender sudah diambil atau tidak ditemukan.' };
+  }
+  const contractor = world.companies[companyId];
+  if (!contractor || contractor.sector !== 'construction') {
+    return { ok: false, error: 'Hanya perusahaan sektor Kontraktor yang dapat mengambil tender.' };
+  }
+  const type: BuildingType = contract.buildingType ?? (contract.kind === 'school' ? 'school' : contract.kind === 'jobs' ? 'workshop' : 'house');
+  const pos = findPlacement(
+    city,
+    Math.floor(Math.random() * 12) + 2,
+    Math.floor(Math.random() * 12) + 2,
+    BUILDINGS[type].terrain,
+    type,
+  );
+  if (!pos) return { ok: false, error: 'Tidak ada lahan kosong yang menghadap jalan di kota ini.' };
+  if (city.budget < contract.budget) {
+    return { ok: false, error: 'Anggaran kota belum mencukupi untuk mendanai tender ini.' };
+  }
+
+  city.budget -= contract.budget;
+  const matCost = Math.round(contract.budget * 0.55);
+  contractor.cash += contract.budget - matCost;
+  contractor.revenueToday += contract.budget;
+  contractor.revenueTotal += contract.budget;
+  contractor.expensesToday += matCost;
+  contractor.expensesTotal += matCost;
+  contractor.profitToday = contractor.revenueToday - contractor.expensesToday;
+
+  const building = createBuilding(city, type, pos.gx, pos.gz, companyId, { progress: 0 });
+  if (contract.targetHouseholdId) building.reservedHouseholdId = contract.targetHouseholdId;
+
+  contract.contractorId = companyId;
+  contract.status = 'active';
+  contract.buildingId = building.id;
+
+  if (contractor.isPlayer) {
+    world.player.xp += Math.max(2, contract.budget / 2500);
+    world.player.level = Math.max(1, 1 + Math.floor(world.player.xp / 10));
+  }
+
+  logEvent(
+    world,
+    `${contractor.name} memenangkan tender ${contract.note} di ${city.name} (+laba bersih $${Math.round(contract.budget - matCost).toLocaleString('id-ID')}).`,
+    'good',
+  );
+  return { ok: true };
+}
+
 function createPublicBuilding(
   world: WorldState,
   city: CityState,
@@ -75,39 +164,30 @@ function createPublicBuilding(
   note: string,
   reservedHouseholdId?: string,
 ): PublicContract | null {
-  const pos = findPlacement(
-    city,
-    Math.floor(Math.random() * 12) + 2,
-    Math.floor(Math.random() * 12) + 2,
-    BUILDINGS[type].terrain,
-    type,
-  );
-  if (!pos) return null;
-  if (city.budget < budget) return null;
-  payContractor(world, city, contractorId, budget);
-  const building = createBuilding(city, type, pos.gx, pos.gz, contractorId, { progress: 0 });
-  if (reservedHouseholdId) building.reservedHouseholdId = reservedHouseholdId;
-  const contract: PublicContract = {
-    id: `ctr_${city.id}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
-    cityId: city.id,
-    kind,
-    contractorId,
-    budget,
-    status: 'active',
-    day: Math.floor(world.time / 24) + 1,
-    note,
-  };
-  city.contracts.push(contract);
-  if (city.contracts.length > 40) city.contracts.splice(0, city.contracts.length - 40);
-  logEvent(world, `Kontrak ${kind} ${city.name} diberikan ke ${world.companies[contractorId]?.name ?? 'kontraktor'} (${Math.round(budget).toLocaleString('id-ID')}).`, 'good');
+  const contract = createOpenTender(world, city, type, kind, budget, note, reservedHouseholdId);
+  const res = acceptTender(world, city, contract.id, contractorId);
+  if (!res.ok) {
+    city.contracts = city.contracts.filter((c) => c.id !== contract.id);
+    return null;
+  }
   return contract;
 }
 
-export function createHousingContract(world: WorldState, city: CityState, householdId: string): PublicContract | null {
-  const contractorId = contractorFor(world, city);
-  const budget = Math.round(BUILDINGS.house.cost * SOCIAL_HOUSE_DISCOUNT);
+export function createHousingContract(
+  world: WorldState,
+  city: CityState,
+  householdId: string,
+  leaveOpenForPlayer = false,
+): PublicContract | null {
+  const budget = Math.round(BUILDINGS.house.cost * Math.max(1.12, SOCIAL_HOUSE_DISCOUNT + 0.3));
   const household = world.households[householdId];
   const note = `Rumah subsidi untuk keluarga ${household?.familyName ?? 'warga'}`;
+  if (leaveOpenForPlayer) {
+    const already = city.contracts.some((c) => c.targetHouseholdId === householdId && c.status !== 'done');
+    if (already) return null;
+    return createOpenTender(world, city, 'house', 'housing', budget, note, householdId);
+  }
+  const contractorId = contractorFor(world, city);
   return createPublicBuilding(world, city, 'house', contractorId, 'housing', budget, note, householdId);
 }
 
@@ -173,7 +253,11 @@ export function allocateReservedHomes(world: WorldState, city: CityState): numbe
         if (!member) continue;
         member.homeId = b.id;
         member.homeTenure = 'own';
-        member.housingSatisfaction = Math.max(member.housingSatisfaction, 0.72);
+        member.housingSatisfaction = Math.max(member.housingSatisfaction, 0.75);
+      }
+      for (const vid of household.vehicleIds) {
+        const v = world.vehicles.find((veh) => veh.id === vid);
+        if (v) v.homeBuildingId = b.id;
       }
       logEvent(world, `Rumah subsidi ${b.name} diserahkan kepada keluarga ${household.familyName}.`, 'good');
       allocated += 1;
@@ -181,8 +265,9 @@ export function allocateReservedHomes(world: WorldState, city: CityState): numbe
     b.reservedHouseholdId = null;
     for (const contract of city.contracts) {
       if (contract.status !== 'active') continue;
-      if (contract.kind !== 'housing' || contract.contractorId !== b.ownerId) continue;
-      contract.status = 'done';
+      if (contract.buildingId === b.id || (contract.kind === 'housing' && contract.contractorId === b.ownerId)) {
+        contract.status = 'done';
+      }
     }
     for (const complaint of city.complaints) {
       if (complaint.status !== 'addressed' || complaint.kind !== 'housing') continue;
@@ -192,11 +277,17 @@ export function allocateReservedHomes(world: WorldState, city: CityState): numbe
   return allocated;
 }
 
+function hasPlayerContractor(world: WorldState): boolean {
+  return Object.values(world.companies).some((c) => c.isPlayer && c.sector === 'construction');
+}
+
 function resolveComplaint(world: WorldState, city: CityState, complaint: CityState['complaints'][number]): boolean {
   const kind = complaint.kind;
   const cost = COMPLAINT_COST[kind] ?? 8000;
   if (city.budget < cost) return false;
   const contractorId = contractorFor(world, city);
+  const leaveOpen = world.player.mode === 'government' || hasPlayerContractor(world);
+
   switch (kind) {
     case 'food':
       city.budget -= cost;
@@ -213,13 +304,21 @@ function resolveComplaint(world: WorldState, city: CityState, complaint: CitySta
       city.goodsSatisfaction = Math.min(1, city.goodsSatisfaction + 0.06);
       return true;
     case 'housing':
-      return createHousingContract(world, city, complaint.householdId) !== null;
+      return createHousingContract(world, city, complaint.householdId, leaveOpen) !== null;
     case 'jobs':
+      if (leaveOpen) {
+        createOpenTender(world, city, 'workshop', 'jobs', Math.round(BUILDINGS.workshop.cost * 1.1), 'Balai kerja & bengkel mitra');
+        return true;
+      }
       return createPublicBuilding(world, city, 'workshop', contractorId, 'jobs', cost * 2, 'Balai kerja dan pelatihan') !== null;
     case 'school': {
       const hasSchool = Object.values(city.buildings).some((b) => b.type === 'school' && b.progress >= 1);
       if (!hasSchool) {
-        return createPublicBuilding(world, city, 'school', contractorId, 'school', Math.round(BUILDINGS.school.cost * 0.7), 'Sekolah baru untuk warga') !== null;
+        if (leaveOpen) {
+          createOpenTender(world, city, 'school', 'school', Math.round(BUILDINGS.school.cost * 1.05), 'Sekolah baru untuk warga');
+          return true;
+        }
+        return createPublicBuilding(world, city, 'school', contractorId, 'school', Math.round(BUILDINGS.school.cost * 0.9), 'Sekolah baru untuk warga') !== null;
       }
       city.budget -= cost;
       for (const c of city.citizens) {
@@ -227,14 +326,37 @@ function resolveComplaint(world: WorldState, city: CityState, complaint: CitySta
       }
       return true;
     }
-    case 'safety':
+    case 'safety': {
+      const hasPolice = Object.values(city.buildings).some((b) => b.type === 'police' && b.progress >= 1);
+      const hasFire = Object.values(city.buildings).some((b) => b.type === 'fire_station' && b.progress >= 1);
+      if (!hasPolice || !hasFire) {
+        const needed: BuildingType = !hasPolice ? 'police' : 'fire_station';
+        const label = needed === 'police' ? 'Kantor Polisi baru' : 'Pos Pemadam Kebakaran baru';
+        if (leaveOpen) {
+          createOpenTender(world, city, needed, 'safety', Math.round(BUILDINGS[needed].cost * 1.05), label);
+          return true;
+        }
+        return createPublicBuilding(world, city, needed, contractorId, 'safety', Math.round(BUILDINGS[needed].cost * 0.95), label) !== null;
+      }
       city.budget -= cost;
       city.satisfaction = Math.min(100, city.satisfaction + 3);
       for (const c of city.citizens) c.happiness = Math.min(100, c.happiness + 4);
       return true;
+    }
     default:
       return false;
   }
+}
+
+export function accommodateSingleComplaint(world: WorldState, city: CityState, complaintId: string): boolean {
+  const complaint = city.complaints.find((c) => c.id === complaintId && c.status === 'open');
+  if (!complaint) return false;
+  const ok = resolveComplaint(world, city, complaint);
+  if (!ok) return false;
+  complaint.status = complaint.kind === 'housing' || complaint.kind === 'jobs' || complaint.kind === 'school' ? 'addressed' : 'resolved';
+  complaint.addressedDay = Math.floor(world.time / 24) + 1;
+  logEvent(world, `Pemerintah ${city.name} mengakomodasi keluhan ${complaint.kind} warga.`, 'good');
+  return true;
 }
 
 /**
@@ -269,10 +391,32 @@ export function runGovernment(world: WorldState, city: CityState, _dt: number): 
 /** Runs once per day. */
 export function runDailyGovernment(world: WorldState, city: CityState): void {
   syncHousingListings(world, city);
-  processComplaints(world, city);
-  allocateReservedHomes(world, city);
-  // close stale complaints that were handled long ago
   const day = Math.floor(world.time / 24) + 1;
+
+  // In entrepreneur mode, AI government proactively accommodates complaints and opens contractor tenders.
+  // In government mode, the player reviews and accommodates complaints from the Government panel.
+  if (world.player.mode !== 'government') {
+    processComplaints(world, city);
+  } else {
+    generateDailyPermits(world, city);
+  }
+
+  // Assign open tenders older than 2 days to AI contractor so city growth does not stall
+  const fallbackContractor = contractorFor(world, city);
+  for (const contract of city.contracts) {
+    if (contract.status === 'open' && day - contract.day >= 2) {
+      acceptTender(world, city, contract.id, fallbackContractor);
+    }
+  }
+
+  allocateReservedHomes(world, city);
+  // close stale complaints and completed contracts
+  for (const contract of city.contracts) {
+    if (contract.status === 'active' && contract.buildingId) {
+      const b = city.buildings[contract.buildingId];
+      if (b && b.progress >= 1 && !b.reservedHouseholdId) contract.status = 'done';
+    }
+  }
   for (const complaint of city.complaints) {
     if (complaint.status === 'addressed' && complaint.addressedDay && day - complaint.addressedDay > 6) {
       complaint.status = 'resolved';
@@ -284,5 +428,5 @@ export function runDailyGovernment(world: WorldState, city: CityState): void {
 export function fundSocialHousing(world: WorldState, city: CityState): boolean {
   const homeless = Object.values(world.households).find((h) => h.cityId === city.id && !h.homeId);
   if (!homeless) return false;
-  return createHousingContract(world, city, homeless.id) !== null;
+  return createHousingContract(world, city, homeless.id, world.player.mode === 'government' || hasPlayerContractor(world)) !== null;
 }

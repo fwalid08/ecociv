@@ -940,8 +940,172 @@ function university(kit: Kit, def: BuildingDef): void {
   tree(kit, 1.5, 1.5, 0.55, 4, '#6b9f50');
 }
 
+function apartment(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  // Wide 2x2 residential podium & courtyard
+  kit.mesh(boxGeo(3.6, 0.18, 3.5), '#959086', 0, 0.09, 0, { stage: 0 });
+  kit.mesh(boxGeo(2.8, 0.65, 2.5), '#b7ad9a', 0, 0.45, -0.1, { stage: 1 });
+  // 4-story apartment tower body
+  kit.mesh(boxGeo(2.6, 3.05, 2.2), wall, 0, 2.05, -0.15, { stage: 2 });
+  // Balcony slabs & window strips per floor
+  for (let floor = 0; floor < 4; floor++) {
+    const fy = 0.95 + floor * 0.68;
+    kit.mesh(boxGeo(2.82, 0.09, 2.48), trim, 0, fy - 0.18, -0.08, { stage: 2, cast: false });
+    kit.mesh(boxGeo(2.78, 0.16, 0.06), '#7e8992', 0, fy - 0.07, 1.15, { stage: 4, cast: false });
+    for (const wx of [-0.85, -0.28, 0.28, 0.85]) {
+      kit.window(wx, fy + 0.12, 0.97, 0.4, 0.34, 0, 2);
+      kit.window(wx, fy + 0.12, -1.26, 0.4, 0.34, Math.PI, 2);
+    }
+  }
+  door(kit, 0, 1.12, 0.68, 0.88, '#4f6270');
+  kit.mesh(boxGeo(1.15, 0.1, 0.65), trim, 0, 1.15, 1.32, { stage: 4 });
+  // Rooftop deck + penthouse + AC units
+  kit.mesh(boxGeo(2.76, 0.16, 2.38), roof, 0, 3.64, -0.15, { stage: 3 });
+  kit.mesh(boxGeo(0.95, 0.55, 0.85), trim, -0.55, 3.96, -0.35, { stage: 3 });
+  kit.mesh(cylGeo(0.24, 0.24, 0.42, 10), '#8f9ea8', 0.72, 3.92, -0.2, { stage: 4 });
+  kit.lamp(-1.25, 1.2, 1.25);
+  kit.lamp(1.25, 1.2, 1.25);
+  tree(kit, -1.45, 1.35, 0.6, 4, '#5c9a4b');
+  tree(kit, 1.45, 1.35, 0.55, 4, '#6aa552');
+}
+
+function hospital(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  kit.mesh(boxGeo(3.75, 0.18, 3.55), '#9ba0a5', 0, 0.09, 0, { stage: 0 });
+  // Main clinical wing + upper ward block
+  kit.mesh(boxGeo(3.45, 1.65, 2.4), wall, 0, 1.0, -0.22, { stage: 2 });
+  kit.mesh(boxGeo(2.2, 0.85, 1.85), '#f5f8fa', -0.45, 2.2, -0.32, { stage: 2 });
+  kit.mesh(boxGeo(3.55, 0.14, 2.52), trim, 0, 1.86, -0.22, { stage: 3, cast: false });
+  kit.mesh(boxGeo(2.32, 0.12, 1.98), roof, -0.45, 2.66, -0.32, { stage: 3 });
+  // Windows across wards
+  for (const wx of [-1.2, -0.6, 0, 0.6, 1.2]) {
+    kit.window(wx, 1.28, 0.99, 0.42, 0.44, 0, 2);
+  }
+  for (const wx of [-1.05, -0.45, 0.15]) {
+    kit.window(wx, 2.22, 0.62, 0.38, 0.36, 0, 2);
+  }
+  // Emergency ambulance canopy + red cross sign
+  kit.mesh(boxGeo(1.35, 0.12, 0.95), '#df4b4b', 0.85, 1.05, 1.22, { stage: 4 });
+  door(kit, 0.85, 0.99, 0.72, 0.92, '#4c6d80');
+  kit.mesh(boxGeo(0.54, 0.16, 0.08), '#e04242', -0.45, 2.52, 0.64, { stage: 4, emissive: '#a82222', emissiveIntensity: 0.45 });
+  kit.mesh(boxGeo(0.16, 0.54, 0.08), '#e04242', -0.45, 2.52, 0.64, { stage: 4, emissive: '#a82222', emissiveIntensity: 0.45 });
+  // Helipad on rooftop
+  kit.mesh(cylGeo(0.62, 0.66, 0.08, 16), '#6b7784', -0.45, 2.75, -0.32, { stage: 4, cast: false });
+  kit.mesh(boxGeo(0.42, 0.03, 0.1), '#f2f5f7', -0.45, 2.8, -0.32, { stage: 4, cast: false });
+  kit.mesh(boxGeo(0.1, 0.03, 0.55), '#f2f5f7', -0.62, 2.8, -0.32, { stage: 4, cast: false });
+  kit.mesh(boxGeo(0.1, 0.03, 0.55), '#f2f5f7', -0.28, 2.8, -0.32, { stage: 4, cast: false });
+  kit.lamp(0.85, 1.2, 1.6);
+  tree(kit, -1.55, 1.35, 0.55, 4, '#5f9448');
+}
+
+function police(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  kit.mesh(boxGeo(3.55, 0.18, 3.25), '#8c9299', 0, 0.09, 0, { stage: 0 });
+  kit.mesh(boxGeo(3.1, 1.6, 2.35), wall, 0, 0.98, -0.15, { stage: 2 });
+  kit.mesh(boxGeo(3.25, 0.16, 2.5), trim, 0, 1.84, -0.15, { stage: 3 });
+  kit.mesh(boxGeo(3.1, 0.24, 2.35), roof, 0, 2.02, -0.15, { stage: 3 });
+  // Precinct stripe & glass entrance
+  kit.mesh(boxGeo(3.16, 0.16, 0.06), '#3574c4', 0, 1.48, 1.04, { stage: 4, cast: false });
+  door(kit, -0.55, 1.03, 0.68, 1.05, '#2b4360');
+  kit.window(0.55, 1.15, 1.04, 0.95, 0.55);
+  // Patrol dispatch bay on side
+  kit.mesh(boxGeo(0.9, 0.9, 0.1), '#637180', 0.72, 0.65, 1.05, { stage: 4, cast: false });
+  // Rotating rooftop beacon + comms antenna
+  const beacon = kit.mesh(cylGeo(0.14, 0.14, 0.2, 8), '#4389ea', -0.95, 2.25, 0.4, {
+    stage: 4,
+    emissive: '#3884ff',
+    emissiveIntensity: 0.9,
+  });
+  kit.spinners.push({ obj: beacon, speed: 3.4, axis: 'y' });
+  kit.mesh(cylGeo(0.035, 0.05, 0.95, 6), '#bfc6ce', 1.15, 2.55, -0.65, { stage: 4 });
+  kit.addFlag(-1.35, 2.15, -0.75, '#3b6ea5');
+}
+
+function fireStation(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  kit.mesh(boxGeo(3.6, 0.18, 3.3), '#95918a', 0, 0.09, 0, { stage: 0 });
+  kit.mesh(boxGeo(3.15, 1.55, 2.3), wall, -0.1, 0.95, -0.15, { stage: 2 });
+  kit.mesh(boxGeo(3.3, 0.14, 2.45), trim, -0.1, 1.78, -0.15, { stage: 3 });
+  kit.mesh(boxGeo(3.15, 0.22, 2.3), roof, -0.1, 1.94, -0.15, { stage: 3 });
+  // Twin red engine bay doors facing +Z
+  for (const bx of [-0.9, 0.1]) {
+    kit.mesh(boxGeo(0.8, 1.05, 0.08), '#c73a32', bx, 0.72, 1.01, { stage: 4, cast: false });
+    kit.mesh(boxGeo(0.76, 0.14, 0.1), '#e9edf0', bx, 0.92, 1.02, { stage: 4, cast: false });
+  }
+  door(kit, 1.02, 1.01, 0.52, 0.98, '#5a3a34');
+  // Tall hose-drying watchtower
+  kit.mesh(boxGeo(0.82, 2.65, 0.82), '#d14338', 1.05, 1.5, -0.75, { stage: 3 });
+  kit.mesh(boxGeo(0.94, 0.12, 0.94), trim, 1.05, 2.86, -0.75, { stage: 3 });
+  kit.mesh(sphereGeo(0.14, 8, 6), '#ff5e42', 1.05, 3.06, -0.75, {
+    stage: 4,
+    emissive: '#ff4830',
+    emissiveIntensity: 1.1,
+  });
+  kit.lamp(-1.35, 1.65, 1.05);
+}
+
+function military(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  kit.mesh(boxGeo(3.65, 0.18, 3.55), '#7c7e76', 0, 0.09, 0, { stage: 0 });
+  // Reinforced bunker headquarters block
+  kit.mesh(boxGeo(2.85, 1.5, 2.35), wall, 0, 0.92, -0.15, { stage: 2 });
+  kit.mesh(boxGeo(3.05, 0.16, 2.55), trim, 0, 1.72, -0.15, { stage: 3 });
+  kit.mesh(boxGeo(2.6, 0.45, 1.95), roof, -0.1, 2.0, -0.2, { stage: 3 });
+  // Corner guard turrets & blast blocks
+  for (const [px, pz] of [[-1.45, 1.25], [1.45, 1.25]]) {
+    kit.mesh(boxGeo(0.45, 0.52, 0.35), '#8c8f86', px, 0.44, pz, { stage: 4 });
+  }
+  door(kit, 0, 1.04, 0.72, 1.02, '#434b3c');
+  kit.window(-0.92, 1.15, 1.04, 0.46, 0.34);
+  kit.window(0.92, 1.15, 1.04, 0.46, 0.34);
+  // Spinning radar dish on roof
+  kit.mesh(cylGeo(0.08, 0.1, 0.55, 8), '#5f6659', 0.72, 2.45, -0.25, { stage: 4 });
+  const radar = new THREE.Group();
+  radar.position.set(0.72, 2.82, -0.25);
+  const dish = new THREE.Mesh(boxGeo(0.68, 0.34, 0.1), matFor('#b8c2b0', { metalness: 0.45, roughness: 0.5 }));
+  dish.rotation.x = -0.35;
+  radar.add(dish);
+  kit.stages[4].add(radar);
+  kit.spinners.push({ obj: radar, speed: 1.8, axis: 'y' });
+  kit.addFlag(-1.15, 2.22, -0.75, '#4b7a4f');
+}
+
+function powerSubstation(kit: Kit, def: BuildingDef): void {
+  const { wall, roof, trim } = def.palette;
+  // Concrete industrial pad + perimeter safety fence corners
+  kit.mesh(boxGeo(3.6, 0.16, 3.2), '#7e8388', 0, 0.08, 0, { stage: 0 });
+  fenceLine(kit, -1.65, 1.45, 1.65, 1.45, 4);
+  fenceLine(kit, -1.65, -1.45, 1.65, -1.45, 4);
+  // Control house
+  kit.mesh(boxGeo(1.1, 1.25, 1.4), wall, -1.05, 0.78, -0.5, { stage: 2 });
+  kit.mesh(boxGeo(1.22, 0.12, 1.52), roof, -1.05, 1.44, -0.5, { stage: 3 });
+  // Twin heavy step-up transformer tanks
+  for (const tx of [0.15, 1.05]) {
+    kit.mesh(boxGeo(0.68, 1.05, 1.05), '#51697c', tx, 0.68, -0.25, { stage: 2, metalness: 0.4, roughness: 0.5 });
+    // Cooling radiator fins
+    kit.mesh(boxGeo(0.84, 0.75, 0.48), '#6b7b88', tx, 0.68, -0.25, { stage: 3, metalness: 0.5 });
+    // Ceramic HV insulator bushings
+    for (const bz of [-0.45, 0.05]) {
+      kit.mesh(cylGeo(0.06, 0.09, 0.55, 8), '#d4dde3', tx, 1.45, bz, { stage: 4 });
+    }
+  }
+  // Steel overhead busbar gantry frame
+  for (const gx of [-0.25, 1.38]) {
+    kit.mesh(boxGeo(0.1, 2.15, 0.1), trim, gx, 1.22, 0.72, { stage: 3, metalness: 0.55 });
+  }
+  kit.mesh(boxGeo(1.9, 0.1, 0.12), trim, 0.56, 2.25, 0.72, { stage: 3, metalness: 0.55 });
+  // High-voltage warning beacon
+  kit.mesh(sphereGeo(0.12, 8, 6), '#f5b342', -1.05, 1.62, -0.5, {
+    stage: 4,
+    emissive: '#f09a24',
+    emissiveIntensity: 1.0,
+  });
+}
+
 const BUILDERS: Record<BuildingType, (kit: Kit, def: BuildingDef) => void> = {
-  house, house_mid: houseMid, house_high: houseHigh, school, university, farm, ranch, mill, bakery, sawmill,
+  house, house_mid: houseMid, house_high: houseHigh, apartment,
+  school, university, hospital, police, fire_station: fireStation, military, power_substation: powerSubstation,
+  farm, ranch, mill, bakery, sawmill,
   steelmill, workshop, factory, fishery, warehouse, market, shop, coffee, bank, government, park,
 };
 

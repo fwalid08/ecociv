@@ -39,8 +39,13 @@ function PanelContent({ panel }: { panel: PanelId }) {
 export function SidePanel() {
   const panel = useGameStore((s) => s.panel);
   const setPanel = useGameStore((s) => s.setPanel);
+  const mode = useGameStore((s) => s.snap?.player.mode ?? 'entrepreneur');
   if (!panel) return null;
-  const meta = PANEL_META[panel];
+  if (panel === 'government' && mode !== 'government') return null;
+  const meta =
+    panel === 'businesses' && mode !== 'government'
+      ? { title: 'Usaha & Properti', icon: '🏢', sub: 'Properti pribadi dan semua usaha milik Anda' }
+      : PANEL_META[panel];
   return (
     <aside className="side-panel" key={panel}>
       <div className="panel-head">

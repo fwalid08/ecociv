@@ -21,7 +21,7 @@ function payRetail(world: WorldState, city: CityState, kind: 'food' | 'goods', a
 
 function spendCitizens(city: CityState, amount: number): number {
   if (amount <= 0) return 0;
-  const payers = city.citizens.filter((c) => c.money > 0);
+  const payers = city.citizens.filter((c) => c.money > 0 && !c.isPlayerCharacter);
   const pool = payers.reduce((a, c) => a + c.money, 0);
   if (pool <= 0) return 0;
   const ratio = Math.min(1, amount / pool);
@@ -51,7 +51,7 @@ function consumeCategory(
   }
   const estCost = desiredPerProduct.reduce((sum, d) => sum + d.qty * city.prices[d.pid], 0);
   if (estCost <= 0) return 0.8;
-  const payers = city.citizens.filter((c) => c.money > 0);
+  const payers = city.citizens.filter((c) => c.money > 0 && !c.isPlayerCharacter);
   const pool = payers.reduce((a, c) => a + c.money, 0);
   const budgetScale = clamp(pool / estCost, 0, 1);
   let boughtUnits = 0;
@@ -86,8 +86,17 @@ export function runEconomy(world: WorldState, city: CityState, dt: number): void
     for (const wid of b.workers) {
       const worker = citizenById.get(wid);
       if (!worker) continue;
-      const pay = worker.wage * dayShare;
-      worker.money += pay;
+      // Player character gains an active career/performance multiplier with XP level
+      const mult = worker.isPlayerCharacter ? 1 + (world.player.level - 1) * 0.25 : 1;
+      const pay = worker.wage * mult * dayShare;
+      if (worker.isPlayerCharacter) {
+        world.player.cash += pay;
+        world.player.xp += pay / 45;
+        world.player.level = Math.max(1, 1 + Math.floor(world.player.xp / 10));
+        worker.money = world.player.cash;
+      } else {
+        worker.money += pay;
+      }
       payroll += pay;
     }
     if (payroll > 0) {
@@ -120,6 +129,10 @@ export function runDailyEconomy(world: WorldState, city: CityState): void {
     const tax = c.wage * city.taxRateResidential;
     const pay = Math.min(c.money, tax);
     c.money -= pay;
+    if (c.isPlayerCharacter) {
+      world.player.cash = Math.max(0, world.player.cash - pay);
+      c.money = world.player.cash;
+    }
     taxCollected += pay;
   }
   // business tax on owned buildings
@@ -147,7 +160,8 @@ export function runDailyEconomy(world: WorldState, city: CityState): void {
     if (!isHouse(b.type) || b.progress < 1) continue;
     const tenants = city.citizens.filter((c) => c.homeId === b.id && c.homeTenure === 'rent' && c.money > 0);
     if (!tenants.length) continue;
-    const tierMult = b.type === 'house_high' ? 2.8 : b.type === 'house_mid' ? 1.8 : 1;
+    const tierMult =
+      b.type === 'house_high' ? 2.8 : b.type === 'apartment' ? 1.55 : b.type === 'house_mid' ? 1.8 : 1;
     const rent = tenants.length * HOUSING_RENT_PER_RESIDENT * tierMult;
     const pool = tenants.reduce((a, c) => a + c.money, 0) || 1;
     for (const c of tenants) c.money -= Math.min(c.money, (c.money / pool) * rent);

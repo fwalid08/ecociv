@@ -1,8 +1,10 @@
 import type { CityId, CityState, ProductId, WorldState } from '../types';
 import { BUILDINGS, isHouse } from '../data/buildings';
 import { PRODUCTS } from '../data/products';
+import { randomCitizenName, randomFamilyName } from '../data/names';
 import { createCitizen, createHousehold, sectorWage } from '../entities/Factory';
 import { clamp, damp, logEvent } from './helpers';
+import { formatIdNumber, submitIdentityPermit, submitResidencePermit } from './permits';
 import { educationWageBonus, isWorkingAge } from './socialRules';
 import { removeCitizen } from './SocialSystem';
 
@@ -62,7 +64,13 @@ export function assignHomesAndJobs(world: WorldState, city: CityState): void {
     if (house) {
       const capacity = BUILDINGS[house.type].housing || 1;
       const residents = occupants.get(house.id) ?? 1;
-      const tierBase = house.type === 'house_high' ? 0.95 : house.type === 'house_mid' ? 0.82 : 0.6;
+      const tierBase = house.type === 'house_high'
+        ? 0.95
+        : house.type === 'apartment'
+          ? 0.86
+          : house.type === 'house_mid'
+            ? 0.82
+            : 0.6;
       c.housingSatisfaction = clamp(tierBase + (1 - residents / capacity) * 0.2, 0.3, 1);
       c.homeTenure = household.ownsHome ? 'own' : 'rent';
     } else {
@@ -78,7 +86,7 @@ export function assignHomesAndJobs(world: WorldState, city: CityState): void {
   }
 
   const unemployed = city.citizens
-    .filter((c) => !c.jobId && isWorkingAge(c.age) && !c.student && !c.retired)
+    .filter((c) => !c.jobId && isWorkingAge(c.age) && !c.student && !c.retired && !c.isPlayerCharacter)
     .sort((a, b) => a.money - b.money);
   let ui = 0;
   for (const b of Object.values(city.buildings)) {
@@ -95,6 +103,7 @@ export function assignHomesAndJobs(world: WorldState, city: CityState): void {
   // citizens with dead job ids
   for (const c of city.citizens) {
     if (c.jobId && !city.buildings[c.jobId]) c.jobId = null;
+    if (c.isPlayerCharacter) c.money = world.player.cash;
   }
 
   city.population = city.citizens.length;
@@ -113,9 +122,15 @@ export function runPopulation(world: WorldState, city: CityState, dt: number): v
 
   const parks = Object.values(city.buildings).filter((b) => b.type === 'park' && b.progress >= 1).length;
   const govBuildings = Object.values(city.buildings).filter((b) => b.type === 'government' && b.progress >= 1).length;
+  const hospitals = Object.values(city.buildings).filter((b) => b.type === 'hospital' && b.progress >= 1).length;
+  const police = Object.values(city.buildings).filter((b) => b.type === 'police' && b.progress >= 1).length;
+  const fireStations = Object.values(city.buildings).filter((b) => b.type === 'fire_station' && b.progress >= 1).length;
+  const militaryBases = Object.values(city.buildings).filter((b) => b.type === 'military' && b.progress >= 1).length;
   const tax = city.taxRateResidential;
   const serviceQuality = govBuildings > 0 ? clamp(0.35 + city.budget / 400000, 0.35, 1) : 0.3;
   const parkBonus = clamp(parks / Math.max(1, city.population / 25), 0, 1.2);
+  const healthBonus = Math.min(7, hospitals * 5);
+  const civicSafetyBonus = Math.min(8, police * 3 + fireStations * 2.5 + militaryBases * 2.5);
 
   let totalHappiness = 0;
   for (const c of city.citizens) {
@@ -128,7 +143,9 @@ export function runPopulation(world: WorldState, city: CityState, dt: number): v
       c.housingSatisfaction * 18 +
       (c.jobId ? 9 : -6) +
       parkBonus * 6 +
-      serviceQuality * 5 -
+      serviceQuality * 5 +
+      healthBonus +
+      civicSafetyBonus -
       tax * 60 -
       (c.money < 40 ? 7 : 0) +
       (city.subsidy > 0 ? 4 : 0);
@@ -155,7 +172,19 @@ export function runDailyPopulation(world: WorldState, city: CityState): void {
   const cap = housingCapacity(city);
   let added = 0;
   const canGrow = city.unemployment < 0.25;
-  if (city.satisfaction > 56 && cap - city.citizens.length >= 1 && canGrow) {
+  const immPolicy = city.policies?.immigrationPolicy ?? 'open';
+  if (immPolicy === 'review' && city.satisfaction > 56 && cap - city.citizens.length >= 1 && canGrow) {
+    const familyName = randomFamilyName(Math.random);
+    const sex = Math.random() > 0.5 ? 'male' : 'female';
+    submitResidencePermit(world, city, {
+      applicantName: randomCitizenName(Math.random, sex, familyName),
+      familyName,
+      age: 22 + Math.floor(Math.random() * 14),
+      sex,
+      education: Math.random() > 0.5 ? 'vocational' : 'secondary',
+      savings: 1800 + Math.round(Math.random() * 2400),
+    });
+  } else if (immPolicy === 'open' && city.satisfaction > 56 && cap - city.citizens.length >= 1 && canGrow) {
     const room = cap - city.citizens.length;
     const rate = city.satisfaction > 72 ? 2 : 1;
     const n = Math.min(rate, room, Math.max(1, Math.round(city.satisfaction / 45)));
@@ -163,11 +192,16 @@ export function runDailyPopulation(world: WorldState, city: CityState): void {
       const c = createCitizen(city.id, Math.random, Math.floor(world.time / 24) + 1);
       c.age = Math.max(18, c.age);
       c.lifeStage = 'adult';
+      c.idVerified = city.policies?.identityPolicy !== 'review';
+      c.idNumber = c.idVerified ? formatIdNumber(city.id, c.id) : undefined;
       const household = createHousehold(city.id, c.familyName, Math.floor(world.time / 24) + 1);
       household.memberIds = [c.id];
       world.households[household.id] = household;
       c.householdId = household.id;
       city.citizens.push(c);
+      if (!c.idVerified && city.policies?.identityPolicy === 'review') {
+        submitIdentityPermit(world, city, c);
+      }
       added++;
     }
   }
@@ -177,8 +211,10 @@ export function runDailyPopulation(world: WorldState, city: CityState): void {
   if (city.satisfaction < 36 || city.citizens.length > cap + 4) {
     const n = city.satisfaction < 28 ? 2 : 1;
     for (let i = 0; i < n; i++) {
-      const idx = city.citizens.findIndex((c) => c.unhappyDays > 2);
-      const victimIdx = idx >= 0 ? idx : city.citizens.map((c) => c.happiness).indexOf(Math.min(...city.citizens.map((c) => c.happiness)));
+      const idx = city.citizens.findIndex((c) => c.unhappyDays > 2 && !c.isPlayerCharacter);
+      const nonPlayer = city.citizens.filter((c) => !c.isPlayerCharacter);
+      const minH = nonPlayer.length ? Math.min(...nonPlayer.map((c) => c.happiness)) : 999;
+      const victimIdx = idx >= 0 ? idx : city.citizens.findIndex((c) => !c.isPlayerCharacter && c.happiness === minH);
       if (victimIdx >= 0) {
         const c = city.citizens[victimIdx];
         removeCitizen(world, city, c);
